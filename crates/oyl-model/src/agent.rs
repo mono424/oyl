@@ -9,7 +9,7 @@
 //! turn is started with a `TurnRequest` and answers with a stream of
 //! `AgentEvent`s.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use crate::{Diagnostic, Engine};
 use serde::{Deserialize, Serialize};
@@ -128,6 +128,113 @@ impl HarnessInfo {
     }
 }
 
+/// A setting a harness offers besides its model and effort (who judges,
+/// how long to run, the paper's page limit, ...), shown in the composer's
+/// settings popover. Values travel as strings in `TurnRequest::settings`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarnessSetting {
+    /// The key in `TurnRequest::settings`, e.g. `judges`.
+    pub id: String,
+    /// The heading it is listed under, e.g. "Run" or "Paper".
+    pub group: String,
+    /// "Judges", "Run for".
+    pub label: String,
+    /// One line on what it does.
+    pub help: String,
+    pub kind: SettingKind,
+    /// The value used when the user set none (see [`SettingKind`] for the
+    /// encoding).
+    pub default: String,
+}
+
+/// What kind of value a [`HarnessSetting`] holds, and how it is encoded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SettingKind {
+    /// One of the options: its `value`.
+    Choice { options: Vec<SettingOption> },
+    /// Any number of the options: their values joined by commas, in the
+    /// options' order. Empty means none.
+    Multi { options: Vec<SettingOption> },
+    /// `true` or `false`.
+    Toggle,
+    /// An absolute path, or empty for none. `folder` picks a folder
+    /// instead of a file.
+    Path { folder: bool },
+}
+
+/// One option of a choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingOption {
+    /// What is stored, e.g. `2h`.
+    pub value: String,
+    /// What the user reads, e.g. "2 hours".
+    pub label: String,
+}
+
+impl SettingOption {
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+        }
+    }
+}
+
+impl HarnessSetting {
+    /// The value of this setting in `values`, else its default.
+    pub fn value_in<'a>(&'a self, values: &'a BTreeMap<String, String>) -> &'a str {
+        values.get(&self.id).map_or(self.default.as_str(), String::as_str)
+    }
+
+    /// For a `Multi` setting: the values picked in `value`, in the
+    /// options' order (unknown ones are dropped).
+    pub fn picked(&self, value: &str) -> Vec<String> {
+        let SettingKind::Multi { options } = &self.kind else {
+            return Vec::new();
+        };
+        let chosen: Vec<&str> = value.split(',').map(str::trim).collect();
+        options
+            .iter()
+            .filter(|option| chosen.contains(&option.value.as_str()))
+            .map(|option| option.value.clone())
+            .collect()
+    }
+
+    /// What the popover shows for `value`: the option's label, the file's
+    /// name, "On"/"Off".
+    pub fn describe(&self, value: &str) -> String {
+        match &self.kind {
+            SettingKind::Choice { options } => options
+                .iter()
+                .find(|option| option.value == value)
+                .map_or_else(|| value.to_string(), |option| option.label.clone()),
+            SettingKind::Multi { options } => {
+                let picked = self.picked(value);
+                if picked.is_empty() {
+                    return "None".into();
+                }
+                options
+                    .iter()
+                    .filter(|option| picked.contains(&option.value))
+                    .map(|option| option.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+            SettingKind::Toggle => if value == "true" { "On" } else { "Off" }.into(),
+            SettingKind::Path { .. } => {
+                if value.trim().is_empty() {
+                    "None".into()
+                } else {
+                    std::path::Path::new(value)
+                        .file_name()
+                        .map_or_else(|| value.to_string(), |name| name.to_string_lossy().into())
+                }
+            }
+        }
+    }
+}
+
 /// The editor selection the user is talking about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
@@ -168,6 +275,9 @@ pub struct TurnRequest {
     /// One of `HarnessInfo::capabilities` (`Capability::id`); `None` is a
     /// plain turn.
     pub capability: Option<String>,
+    /// Values of the harness's own settings (`Harness::settings`), by
+    /// `HarnessSetting::id`. A setting missing here uses its default.
+    pub settings: BTreeMap<String, String>,
 }
 
 /// What a running turn reports. Events arrive in order; exactly one of
@@ -293,6 +403,12 @@ pub trait Harness: Send + Sync {
     /// nothing to set up keeps this default.
     fn prepare(&self, _progress: &dyn Fn(&str)) -> anyhow::Result<()> {
         Ok(())
+    }
+
+    /// Settings the harness offers besides model and effort, in the order
+    /// the composer's settings popover lists them. Most harnesses have none.
+    fn settings(&self) -> Vec<HarnessSetting> {
+        Vec::new()
     }
 }
 

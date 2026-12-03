@@ -9,8 +9,10 @@ use gpui_kit::{
 };
 use oyl_model::Engine;
 use oyl_model::agent::{
-    Harness, HarnessId, HarnessInfo, ModelChoice, Readiness, TurnHandle, TurnRequest,
+    Harness, HarnessId, HarnessInfo, HarnessSetting, ModelChoice, Readiness, SettingKind,
+    SettingOption, TurnHandle, TurnRequest,
 };
+use std::sync::Mutex as StdMutex;
 
 use super::{ChatPane, PopoverConfirm, PopoverDown};
 use crate::context::PaperContext;
@@ -21,6 +23,9 @@ struct Fake {
     name: &'static str,
     models: Vec<(&'static str, &'static str)>,
     efforts: Vec<&'static str>,
+    settings: Vec<HarnessSetting>,
+    /// The last request a turn was started with.
+    started: Arc<StdMutex<Option<TurnRequest>>>,
 }
 
 impl Fake {
@@ -30,6 +35,45 @@ impl Fake {
             name: "Fake",
             models: vec![("a", "Model A"), ("b", "Model B")],
             efforts: Vec::new(),
+            settings: Vec::new(),
+            started: Arc::default(),
+        }
+    }
+
+    /// Offers a duration and a judges setting.
+    fn with_settings() -> Self {
+        let options = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(value, label)| SettingOption::new(*value, *label))
+                .collect::<Vec<_>>()
+        };
+        Self {
+            id: "loop",
+            name: "Loop",
+            settings: vec![
+                HarnessSetting {
+                    id: "duration".into(),
+                    group: "Run".into(),
+                    label: "Run for".into(),
+                    help: "How long".into(),
+                    kind: SettingKind::Choice {
+                        options: options(&[("1h", "1 h"), ("2h", "2 h")]),
+                    },
+                    default: "1h".into(),
+                },
+                HarnessSetting {
+                    id: "judges".into(),
+                    group: "Panel".into(),
+                    label: "Judges".into(),
+                    help: "Who judges".into(),
+                    kind: SettingKind::Multi {
+                        options: options(&[("opus", "Opus"), ("fable", "Fable")]),
+                    },
+                    default: String::new(),
+                },
+            ],
+            ..Self::two_models()
         }
     }
 
@@ -53,6 +97,8 @@ impl Fake {
                 ("zeta", "Zeta"),
             ],
             efforts: Vec::new(),
+            settings: Vec::new(),
+            started: Arc::default(),
         }
     }
 }
@@ -80,8 +126,13 @@ impl Harness for Fake {
         }
     }
 
-    fn start(&self, _: TurnRequest) -> anyhow::Result<TurnHandle> {
+    fn start(&self, request: TurnRequest) -> anyhow::Result<TurnHandle> {
+        *self.started.lock().unwrap() = Some(request);
         anyhow::bail!("not in these tests")
+    }
+
+    fn settings(&self) -> Vec<HarnessSetting> {
+        self.settings.clone()
     }
 }
 
@@ -363,4 +414,85 @@ fn changes_from_oyl_cloud_wait_in_a_card_of_their_own(cx: &mut TestAppContext) {
     pane.update(cx, |pane, cx| pane.set_cloud_review(None, None, cx));
     draw(window, cx);
     assert!(pane.read_with(cx, |pane, _| pane.cloud_review().is_none()));
+}
+
+#[gpui::test]
+fn only_a_harness_with_settings_gets_the_settings_pill(cx: &mut TestAppContext) {
+    let (_window, pane, _dir) = open(cx);
+    let (offered, bounds) =
+        pane.read_with(cx, |pane, _| (pane.settings_offered(), pane.settings_pill_bounds()));
+    assert!(offered.is_empty());
+    assert_eq!(bounds.size.width, px(0.), "no pill was laid out");
+}
+
+#[gpui::test]
+fn the_settings_pill_opens_the_settings_and_values_reach_the_turn(cx: &mut TestAppContext) {
+    let fake = Fake::with_settings();
+    let started = fake.started.clone();
+    let (window, pane, _dir) = open_with(vec![fake], cx);
+    let changes: Arc<StdMutex<Vec<super::ChatEvent>>> = Arc::default();
+    let seen = changes.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&pane, move |_, event: &super::ChatEvent, _| {
+            if matches!(event, super::ChatEvent::HarnessSettingsChanged { .. }) {
+                seen.lock().unwrap().push(event.clone());
+            }
+        })
+    });
+    let pill = pane.read_with(cx, |pane, _| pane.settings_pill_bounds());
+    assert!(pill.size.width > px(0.), "the pill was laid out");
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_click(center(pill), Modifiers::none());
+    draw(window, cx);
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.open_popover()),
+        Some("settings")
+    );
+    // Esc closes it.
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_keystrokes("escape");
+    draw(window, cx);
+    assert_eq!(pane.read_with(cx, |pane, _| pane.open_popover()), None);
+
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.setting_value("duration")),
+        Some("1h".into()),
+        "the default"
+    );
+    pane.update(cx, |pane, cx| {
+        pane.set_setting("duration", "2h".into(), cx);
+        pane.set_setting("judges", "opus,fable".into(), cx);
+    });
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.setting_value("duration")),
+        Some("2h".into())
+    );
+    let last = changes.lock().unwrap().last().cloned();
+    let Some(super::ChatEvent::HarnessSettingsChanged { harness, values }) = last else {
+        panic!("no change event");
+    };
+    assert_eq!(harness, HarnessId::new("loop"));
+    assert_eq!(values.get("duration").map(String::as_str), Some("2h"));
+
+    pane.update(cx, |pane, cx| pane.send("Improve the evaluation", cx));
+    draw(window, cx);
+    let request = started.lock().unwrap().clone().expect("a turn started");
+    assert_eq!(request.settings.get("duration").map(String::as_str), Some("2h"));
+    assert_eq!(
+        request.settings.get("judges").map(String::as_str),
+        Some("opus,fable")
+    );
+
+    // Back to the default: no longer stored.
+    pane.update(cx, |pane, cx| pane.set_setting("duration", "1h".into(), cx));
+    let last = changes.lock().unwrap().last().cloned();
+    let Some(super::ChatEvent::HarnessSettingsChanged { values, .. }) = last else {
+        panic!("no change event");
+    };
+    assert!(!values.contains_key("duration"));
+    pane.update(cx, |pane, cx| pane.reset_settings(cx));
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.setting_value("judges")),
+        Some(String::new())
+    );
 }

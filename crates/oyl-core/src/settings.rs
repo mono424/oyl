@@ -91,6 +91,9 @@ pub struct Settings {
     pub harness: Option<String>,
     /// The model picked for each harness: harness id → model id.
     pub models: BTreeMap<String, String>,
+    /// The values of each harness's own settings the user changed: harness
+    /// id → setting id → value (see `Harness::settings`).
+    pub harness_settings: BTreeMap<String, BTreeMap<String, String>>,
     /// Source font size, in points.
     pub editor_font_size: f32,
     /// Preview zoom; `None` fits the page width.
@@ -115,6 +118,7 @@ impl Default for Settings {
             default_engine: Engine::Typst,
             harness: None,
             models: BTreeMap::new(),
+            harness_settings: BTreeMap::new(),
             editor_font_size: 14.0,
             preview_zoom: None,
             last_project: None,
@@ -269,6 +273,10 @@ mod tests {
             ..Settings::default()
         };
         settings.set_model("sorcar", Some("cc/opus"));
+        settings.harness_settings.insert(
+            "panel".into(),
+            [("duration".to_string(), "6h".to_string())].into(),
+        );
         settings.save_to(dir.path()).unwrap();
         let loaded = Settings::load_from(dir.path());
         assert_eq!(loaded, settings);

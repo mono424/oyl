@@ -144,6 +144,10 @@ impl Harness for GatedHarness {
         self.inner.prepare(progress)
     }
 
+    fn settings(&self) -> Vec<oyl_model::agent::HarnessSetting> {
+        self.inner.settings()
+    }
+
     fn start(&self, request: TurnRequest) -> anyhow::Result<TurnHandle> {
         let Some(wait) = self.gate.take() else {
             return self.inner.start(request);

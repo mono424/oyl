@@ -197,6 +197,7 @@ pub fn build_request(
         diagnostics: editor.diagnostics.clone(),
         effort: None,
         capability: None,
+        settings: Default::default(),
     }
 }
 

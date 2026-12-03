@@ -32,6 +32,14 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/icon/Oyl.icns "$app/Contents/Resources/Oyl.icns"
 cp "$target_dir/$profile/oyl" "$app/Contents/MacOS/oyl"
+# The Panel harness's loop (Go, standard library only). Without Go the app
+# still works; the Panel then builds it on first use if the source is there.
+if command -v go >/dev/null 2>&1; then
+  (cd tools/panel-loop && CGO_ENABLED=0 go build -o "$app/Contents/Resources/panel-loop" .)
+  codesign --force --sign - "$app/Contents/Resources/panel-loop" >/dev/null 2>&1 || true
+else
+  echo "go not found: Oyl.app is built without the panel loop" >&2
+fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

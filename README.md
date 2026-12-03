@@ -45,8 +45,16 @@ Claude Code or Codex login already on your machine — no API keys needed.
   your bibliography); wrong or doubtful ones are underlined with what is wrong
   and a suggested rewrite, which you can refine with your own remark.
 - Every agent turn is versioned before and after, and can be undone.
-- Harnesses are pluggable: one trait, three built in (Sorcar, Claude Code,
-  Codex), detected automatically.
+- **Panel:** three models (Astra through Codex, Opus and Fable through Claude
+  Code) improve a LaTeX paper for hours. One writes, the others review,
+  attack and judge, and a new version replaces the best one only when the
+  judges prefer it. Pick the writer in the model picker and the "Improve
+  loop" mode, then set who judges, how long it runs and the paper's
+  requirements (kind, template, page limit, word budget, results folder,
+  guide) under the settings pill. What you send is the run's binding
+  requirements. The loop is `tools/panel-loop` (Go); see its README.
+- Harnesses are pluggable: one trait, four built in (Sorcar, Claude Code,
+  Codex, Panel), detected automatically.
 
 **Sources, figures, history**
 - Add references by DOI, arXiv id, link, pasted BibTeX or title search; drop a

@@ -1,0 +1,6 @@
+panel-loop
+# Course guides hold course material and stay private (~/.config/panel-loop/guides).
+guide/course_guide.md
+guide/midterm_guide.md
+guide/cs264_guide.md
+guide/cs264_paper_guide.md

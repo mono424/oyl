@@ -1,7 +1,7 @@
 //! [`ChatPane`]: the composer, the thread above it, and the turn that is
 //! running.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,10 +16,14 @@ use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, Styled
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Entity, EventEmitter, ExternalPaths,
-    FocusHandle, Focusable, Global, KeyBinding, MouseButton, Pixels, ScrollHandle, SharedString,
+    FocusHandle, Focusable, Global, KeyBinding, MouseButton, PathPromptOptions, Pixels,
+    ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, anchored, canvas, deferred, div, point, px,
 };
-use oyl_model::agent::{Capability, Harness, HarnessId, HarnessInfo, Readiness, TurnRequest};
+use oyl_model::agent::{
+    Capability, Harness, HarnessId, HarnessInfo, HarnessSetting, Readiness, SettingKind,
+    TurnRequest,
+};
 use oyl_ui::Tokens;
 use oyl_ui::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -80,6 +84,10 @@ const PICKER_ROW_HEIGHT: f32 = 28.;
 const PICKER_PILL_HEIGHT: f32 = 22.;
 /// Height of the picker's effort section: hairline, eyebrow, pills.
 const PICKER_EFFORT_HEIGHT: f32 = 4. + 1. + 22. + PICKER_PILL_HEIGHT + 4.;
+/// Width of the settings popover.
+const SETTINGS_WIDTH: f32 = 340.;
+/// The settings popover scrolls past this height.
+const SETTINGS_MAX_HEIGHT: f32 = 480.;
 /// Height of the picker's trigger in the composer.
 const TRIGGER_HEIGHT: f32 = 22.;
 /// The trigger's label is cut past this width.
@@ -155,6 +163,14 @@ pub enum ChatEvent {
         model: Option<String>,
         /// The effort chosen for that harness; `None` is its default.
         effort: Option<String>,
+    },
+    /// The user changed a setting of a harness (to persist). `values`
+    /// holds every setting the user set for it; the others use defaults.
+    HarnessSettingsChanged {
+        /// The harness the settings belong to.
+        harness: HarnessId,
+        /// Setting id to value.
+        values: BTreeMap<String, String>,
     },
     /// The user clicked a changed-file chip.
     OpenFile {
@@ -406,6 +422,17 @@ pub struct ChatPane {
     setting_up: Option<HarnessId>,
     /// The effort chosen for each harness (absent: its default).
     efforts: HashMap<HarnessId, String>,
+    /// The settings each harness offers (`Harness::settings`), read with
+    /// its info.
+    settings: Vec<Vec<HarnessSetting>>,
+    /// The values the user set, per harness (absent: the default).
+    setting_values: HashMap<HarnessId, BTreeMap<String, String>>,
+    /// Whether the settings popover is open.
+    settings_menu: bool,
+    settings_focus: FocusHandle,
+    settings_scroll: ScrollHandle,
+    /// Where the settings pill is, as last laid out.
+    settings_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The mode menu, while open: its highlighted entry.
     mode_menu: Option<usize>,
     mode_focus: FocusHandle,
@@ -452,6 +479,7 @@ impl ChatPane {
     ) -> Self {
         install_keys(cx);
         let infos: Vec<HarnessInfo> = harnesses.iter().map(|harness| harness.info()).collect();
+        let settings = harnesses.iter().map(|harness| harness.settings()).collect();
         let resolved = resolve_choice(&infos, None);
         let placeholder = placeholder_for(&infos, resolved.as_ref(), None);
         let input = cx.new(|cx| {
@@ -485,6 +513,12 @@ impl ChatPane {
             picker_bounds: Rc::default(),
             setting_up: None,
             efforts: HashMap::new(),
+            settings,
+            setting_values: HashMap::new(),
+            settings_menu: false,
+            settings_focus: cx.focus_handle(),
+            settings_scroll: ScrollHandle::new(),
+            settings_bounds: Rc::default(),
             effort_bounds: Rc::default(),
             mode_menu: None,
             mode_focus: cx.focus_handle(),
@@ -519,7 +553,136 @@ impl ChatPane {
             .iter()
             .map(|harness| harness.info())
             .collect();
+        self.settings = self
+            .harnesses
+            .iter()
+            .map(|harness| harness.settings())
+            .collect();
         cx.notify();
+    }
+
+    /// The setting values the user chose for each harness (e.g. from saved
+    /// settings). Does not emit [`ChatEvent::HarnessSettingsChanged`].
+    pub fn set_setting_values(
+        &mut self,
+        values: HashMap<HarnessId, BTreeMap<String, String>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.setting_values = values;
+        cx.notify();
+    }
+
+    /// The settings the harness in use offers (most offer none).
+    pub fn settings_offered(&self) -> Vec<HarnessSetting> {
+        self.resolved()
+            .and_then(|(index, _)| self.settings.get(index).cloned())
+            .unwrap_or_default()
+    }
+
+    /// The value of setting `id` of the harness in use: the user's, else
+    /// its default. `None` when it offers no such setting.
+    pub fn setting_value(&self, id: &str) -> Option<String> {
+        let (index, _) = self.resolved()?;
+        let setting = self.settings.get(index)?.iter().find(|s| s.id == id)?;
+        let values = self.setting_values.get(&self.infos[index].id);
+        Some(match values.and_then(|values| values.get(id)) {
+            Some(value) => value.clone(),
+            None => setting.default.clone(),
+        })
+    }
+
+    /// Sets setting `id` of the harness in use to `value` (the default
+    /// clears it), and emits [`ChatEvent::HarnessSettingsChanged`].
+    pub fn set_setting(&mut self, id: &str, value: String, cx: &mut Context<Self>) {
+        let Some((index, _)) = self.resolved() else {
+            return;
+        };
+        let Some(setting) = self
+            .settings
+            .get(index)
+            .and_then(|settings| settings.iter().find(|s| s.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let harness = self.infos[index].id.clone();
+        let values = self.setting_values.entry(harness.clone()).or_default();
+        if value == setting.default {
+            values.remove(id);
+        } else {
+            values.insert(id.to_string(), value);
+        }
+        let values = values.clone();
+        cx.emit(ChatEvent::HarnessSettingsChanged { harness, values });
+        cx.notify();
+    }
+
+    /// Puts every setting of the harness in use back to its default.
+    pub fn reset_settings(&mut self, cx: &mut Context<Self>) {
+        let Some((index, _)) = self.resolved() else {
+            return;
+        };
+        let harness = self.infos[index].id.clone();
+        self.setting_values.remove(&harness);
+        cx.emit(ChatEvent::HarnessSettingsChanged {
+            harness,
+            values: BTreeMap::new(),
+        });
+        cx.notify();
+    }
+
+    /// Where the settings pill is, as last laid out (window coordinates).
+    pub fn settings_pill_bounds(&self) -> Bounds<Pixels> {
+        self.settings_bounds.get()
+    }
+
+    /// Opens or closes the settings popover.
+    pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_menu {
+            self.close_settings(window, cx);
+            return;
+        }
+        self.close_popover(window, cx);
+        self.close_mode_menu(window, cx);
+        self.refresh_harness_info(cx);
+        if self.settings_offered().is_empty() {
+            return;
+        }
+        self.settings_menu = true;
+        self.settings_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.settings_menu) {
+            if self.settings_focus.is_focused(window) {
+                self.input.update(cx, |input, cx| input.focus(window, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    /// Asks for a file or folder for a path setting.
+    fn choose_path(&mut self, id: String, folder: bool, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = answer.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.set_setting(&id, path.to_string_lossy().into_owned(), cx)
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Chooses the harness and model (`None`: the harness default) for the
@@ -892,13 +1055,15 @@ impl ChatPane {
         self.picker_bounds.get()
     }
 
-    /// Which popover is open: "agent" (the model picker) or "mode" (the
-    /// mode menu).
+    /// Which popover is open: "agent" (the model picker), "mode" (the
+    /// mode menu) or "settings" (the harness's settings).
     pub fn open_popover(&self) -> Option<&'static str> {
         if self.popover.is_some() {
             Some("agent")
         } else if self.mode_menu.is_some() {
             Some("mode")
+        } else if self.settings_menu {
+            Some("settings")
         } else {
             None
         }
@@ -1449,6 +1614,7 @@ impl ChatPane {
             return;
         }
         self.close_mode_menu(window, cx);
+        self.close_settings(window, cx);
         self.refresh_harness_info(cx);
         let search = (model_count(&self.infos) > PICKER_SEARCH_ABOVE)
             .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Search models")));
@@ -1598,6 +1764,7 @@ impl ChatPane {
             return;
         }
         self.close_popover(window, cx);
+        self.close_settings(window, cx);
         self.refresh_harness_info(cx);
         let current = self.mode();
         let highlighted = self
@@ -1791,6 +1958,11 @@ impl ChatPane {
         let mut request = build_request(&paper, &editor, &prompt, model, session, attachments);
         request.effort = effort;
         request.capability = capability;
+        request.settings = self
+            .setting_values
+            .get(&info.id)
+            .cloned()
+            .unwrap_or_default();
         let title = self
             .thread_of(thread_id)
             .map(Thread::title)
@@ -2749,6 +2921,312 @@ impl ChatPane {
             .into_any_element()
     }
 
+    /// The settings pill beside the mode pill, for a harness that has
+    /// settings: "Settings ⌄", or what matters most of them.
+    fn render_settings_pill(&self, k: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let settings = self.settings_offered();
+        if settings.is_empty() {
+            return None;
+        }
+        let label = settings_label(&settings, |id| self.setting_value(id), self.mode().is_some());
+        let bounds = self.settings_bounds.clone();
+        let open = self.settings_menu;
+        let (hover, soft) = (k.surface_hover, k.text_soft);
+        Some(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .id("chat-settings")
+                        .h_flex()
+                        .h(px(TRIGGER_HEIGHT))
+                        .max_w(px(TRIGGER_MAX_WIDTH))
+                        .px(px(8.))
+                        .gap(px(4.))
+                        .rounded(k.radius_s)
+                        .text_xs()
+                        .text_color(k.text_faint)
+                        .cursor_pointer()
+                        .when(open, |this| this.bg(hover).text_color(soft))
+                        .hover(move |style| style.bg(hover).text_color(soft))
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .child(Icon::new(IconName::Settings2).size(px(12.))),
+                        )
+                        .child(div().min_w_0().truncate().child(label))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+                )
+                .child(
+                    canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .when(open, |this| {
+                    this.child(div().absolute().left_0().top_0().child(deferred(
+                        anchored()
+                            .anchor(Anchor::BottomLeft)
+                            .offset(point(px(0.), px(-6.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(self.render_settings_menu(&settings, k, cx)),
+                    )))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The settings popover: each group under its heading, each setting
+    /// with its control (pills for choices and toggles, a chooser for
+    /// paths) and its one-line help.
+    fn render_settings_menu(
+        &self,
+        settings: &[HarnessSetting],
+        k: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pill_bounds = self.settings_bounds.clone();
+        let mut groups: Vec<(String, Vec<&HarnessSetting>)> = Vec::new();
+        for setting in settings {
+            match groups.iter_mut().find(|(group, _)| *group == setting.group) {
+                Some((_, members)) => members.push(setting),
+                None => groups.push((setting.group.clone(), vec![setting])),
+            }
+        }
+        let (accent, accent_soft, faint, soft) =
+            (k.accent, k.accent_soft, k.text_faint, k.text_soft);
+        let pill = move |id: SharedString, label: String, selected: bool| {
+            div()
+                .id(id)
+                .h(px(PICKER_PILL_HEIGHT))
+                .px(px(8.))
+                .flex()
+                .items_center()
+                .rounded(k.radius_s)
+                .text_xs()
+                .cursor_pointer()
+                .map(|this| {
+                    if selected {
+                        this.bg(accent_soft).text_color(accent)
+                    } else {
+                        this.text_color(faint)
+                            .hover(move |style| style.text_color(soft))
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(label)
+        };
+        let mut sections: Vec<AnyElement> = Vec::new();
+        for (group_index, (group, members)) in groups.into_iter().enumerate() {
+            if group_index > 0 {
+                sections.push(div().py(px(4.)).child(oyl_ui::hairline(cx)).into_any_element());
+            }
+            sections.push(
+                div()
+                    .h(px(22.))
+                    .px(px(10.))
+                    .flex()
+                    .items_end()
+                    .pb(px(4.))
+                    .child(oyl_ui::eyebrow(group, cx))
+                    .into_any_element(),
+            );
+            for setting in members {
+                let current = self
+                    .setting_value(&setting.id)
+                    .unwrap_or_else(|| setting.default.clone());
+                let id = setting.id.clone();
+                let control: AnyElement = match &setting.kind {
+                    SettingKind::Choice { options } => div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(2.))
+                        .children(options.iter().enumerate().map(|(index, option)| {
+                            let (id, value) = (id.clone(), option.value.clone());
+                            pill(
+                                format!("chat-setting-{id}-{index}").into(),
+                                option.label.clone(),
+                                option.value == current,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_setting(&id, value.clone(), cx)
+                            }))
+                        }))
+                        .into_any_element(),
+                    SettingKind::Multi { options } => {
+                        let picked = setting.picked(&current);
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .gap(px(2.))
+                            .children(options.iter().enumerate().map(|(index, option)| {
+                                let on = picked.contains(&option.value);
+                                let next: Vec<String> = options
+                                    .iter()
+                                    .filter(|other| {
+                                        let was = picked.contains(&other.value);
+                                        if other.value == option.value { !was } else { was }
+                                    })
+                                    .map(|other| other.value.clone())
+                                    .collect();
+                                let (id, next) = (id.clone(), next.join(","));
+                                pill(
+                                    format!("chat-setting-{id}-{index}").into(),
+                                    option.label.clone(),
+                                    on,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_setting(&id, next.clone(), cx)
+                                }))
+                            }))
+                            .into_any_element()
+                    }
+                    SettingKind::Toggle => {
+                        let on = current == "true";
+                        div()
+                            .h_flex()
+                            .gap(px(2.))
+                            .children([("On", true), ("Off", false)].into_iter().map(
+                                |(label, value)| {
+                                    let id = id.clone();
+                                    pill(
+                                        format!("chat-setting-{id}-{label}").into(),
+                                        label.to_string(),
+                                        on == value,
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_setting(&id, value.to_string(), cx)
+                                    }))
+                                },
+                            ))
+                            .into_any_element()
+                    }
+                    SettingKind::Path { folder } => {
+                        let folder = *folder;
+                        let set = !current.trim().is_empty();
+                        let (choose_id, clear_id) = (id.clone(), id.clone());
+                        div()
+                            .h_flex()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .px(px(8.))
+                                    .text_xs()
+                                    .truncate()
+                                    .text_color(if set { k.text_soft } else { faint })
+                                    .child(if set {
+                                        display_path(&current)
+                                    } else {
+                                        "None".to_string()
+                                    }),
+                            )
+                            .child(
+                                pill(
+                                    format!("chat-setting-{id}-choose").into(),
+                                    "Choose…".into(),
+                                    false,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.choose_path(choose_id.clone(), folder, cx)
+                                })),
+                            )
+                            .when(set, |this| {
+                                this.child(
+                                    pill(
+                                        format!("chat-setting-{id}-clear").into(),
+                                        "Clear".into(),
+                                        false,
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_setting(&clear_id, String::new(), cx)
+                                    })),
+                                )
+                            })
+                            .into_any_element()
+                    }
+                };
+                sections.push(
+                    div()
+                        .v_flex()
+                        .gap(px(2.))
+                        .px(px(4.))
+                        .py(px(3.))
+                        .child(
+                            div()
+                                .px(px(6.))
+                                .text_sm()
+                                .text_color(k.text)
+                                .child(setting.label.clone()),
+                        )
+                        .child(control)
+                        .child(
+                            div()
+                                .px(px(6.))
+                                .text_xs()
+                                .text_color(faint)
+                                .child(setting.help.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+        let has_values = self
+            .resolved()
+            .and_then(|(index, _)| self.setting_values.get(&self.infos[index].id))
+            .is_some_and(|values| !values.is_empty());
+        oyl_ui::raised(cx)
+            .rounded(k.radius_m)
+            .id("chat-settings-menu")
+            .key_context(POPOVER_CONTEXT)
+            .track_focus(&self.settings_focus)
+            .on_action(cx.listener(|this, _: &ClosePopover, window, cx| {
+                this.close_settings(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| this.close_settings(window, cx)))
+            .on_mouse_down_out(cx.listener(
+                move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
+                    // A press on the pill toggles the popover there.
+                    if !pill_bounds.get().contains(&event.position) {
+                        this.close_settings(window, cx);
+                    }
+                },
+            ))
+            .occlude()
+            .w(px(SETTINGS_WIDTH))
+            .p(px(PICKER_PADDING))
+            .v_flex()
+            .font_family(k.ui_font.clone())
+            .text_color(k.text)
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        div()
+                            .id("chat-settings-rows")
+                            .track_scroll(&self.settings_scroll)
+                            .overflow_y_scroll()
+                            .max_h(px(SETTINGS_MAX_HEIGHT))
+                            .v_flex()
+                            .children(sections),
+                    )
+                    .vertical_scrollbar(&self.settings_scroll),
+            )
+            .when(has_values, |this| {
+                this.child(oyl_ui::hairline(cx)).child(
+                    div().h_flex().px(px(4.)).pt(px(4.)).child(
+                        pill("chat-settings-reset".into(), "Reset to defaults".into(), false)
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_settings(cx))),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_composer(
         &self,
         editor: &EditorContext,
@@ -2865,6 +3343,7 @@ impl ChatPane {
                             .w_full()
                             .gap(px(2.))
                             .child(self.render_mode_pill(k, cx))
+                            .children(self.render_settings_pill(k, cx))
                             .child(self.render_picker(k, cx))
                             .child(div().flex_1())
                             .child(action),
@@ -2923,6 +3402,43 @@ fn placeholder_for(
         Some(placeholder) => placeholder.to_string().into(),
         None => format!("Ask {} to change the paper…", info.name).into(),
     }
+}
+
+/// The settings pill's label: for a long-running mode, how long it runs
+/// and who judges, when the harness has such settings; else "Settings".
+fn settings_label(
+    settings: &[HarnessSetting],
+    value: impl Fn(&str) -> Option<String>,
+    long_mode: bool,
+) -> String {
+    let shown = |id: &str| {
+        let setting = settings.iter().find(|setting| setting.id == id)?;
+        Some(setting.describe(&value(id)?))
+    };
+    let mut parts = Vec::new();
+    if long_mode && let Some(duration) = shown("duration") {
+        parts.push(duration);
+    }
+    if let Some(format) = shown("format") {
+        parts.push(format);
+    }
+    if parts.is_empty() {
+        "Settings".into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// A path with the home folder as `~`.
+fn display_path(path: &str) -> String {
+    match dirs_home() {
+        Some(home) if path.starts_with(&home) => format!("~{}", &path[home.len()..]),
+        _ => path.to_string(),
+    }
+}
+
+fn dirs_home() -> Option<String> {
+    std::env::var("HOME").ok().filter(|home| !home.is_empty())
 }
 
 fn attachment_icon(path: &Path) -> IconName {

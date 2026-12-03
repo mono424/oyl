@@ -10,6 +10,7 @@ use crate::{
     codex::CodexHarness,
     detect::{Detection, Setup},
     factcheck::{ClaudeFactChecker, CodexFactChecker},
+    panel::PanelHarness,
     rewrite::{ClaudeRewriter, CodexRewriter},
     sorcar::SorcarHarness,
 };
@@ -27,7 +28,7 @@ pub struct Registry {
 
 impl Registry {
     /// Detect what is installed and register the built-in harnesses: Sorcar,
-    /// Claude Code and Codex. `data_dir` is Oyl's data folder (Sorcar's
+    /// Claude Code, Codex and the Panel. `data_dir` is Oyl's data folder (Sorcar's
     /// environment and a uv Oyl installs live there). Takes up to a few
     /// seconds (it runs `--version` and may ask the login shell): call it
     /// off the UI thread.
@@ -40,7 +41,8 @@ impl Registry {
         let registry = Self::empty(Arc::clone(&setup));
         registry.register(Arc::new(SorcarHarness::new(Arc::clone(&setup))));
         registry.register(Arc::new(ClaudeCodeHarness::new(Arc::clone(&setup))));
-        registry.register(Arc::new(CodexHarness::new(setup)));
+        registry.register(Arc::new(CodexHarness::new(Arc::clone(&setup))));
+        registry.register(Arc::new(PanelHarness::new(setup)));
         registry
     }
 
@@ -197,7 +199,7 @@ mod tests {
     fn builtins_in_picker_order() {
         let (_temp, registry) = registry(Detection::default());
         let ids: Vec<String> = registry.infos().into_iter().map(|info| info.id.0).collect();
-        assert_eq!(ids, vec!["sorcar", "claude-code", "codex"]);
+        assert_eq!(ids, vec!["sorcar", "claude-code", "codex", "panel"]);
         assert!(registry.get(&HarnessId::codex()).is_some());
         assert!(registry.get(&HarnessId::new("nope")).is_none());
     }
@@ -229,7 +231,7 @@ mod tests {
         };
         registry.register(Arc::new(ScriptedHarness::new(unavailable, Vec::new())));
         assert_eq!(registry.default_id(), HarnessId::claude_code());
-        assert_eq!(registry.harnesses().len(), 3, "replaced in place");
+        assert_eq!(registry.harnesses().len(), 4, "replaced in place");
         assert_eq!(registry.infos()[0].id, HarnessId::sorcar());
     }
 
@@ -237,7 +239,7 @@ mod tests {
     fn register_adds_a_new_harness() {
         let (_t, registry) = registry(Detection::default());
         registry.register(Arc::new(ScriptedHarness::demo(Duration::ZERO)));
-        assert_eq!(registry.harnesses().len(), 4);
+        assert_eq!(registry.harnesses().len(), 5);
         // Nothing built in can run, the scripted one can.
         assert_eq!(registry.default_id(), HarnessId::new("scripted"));
     }
@@ -284,7 +286,7 @@ mod tests {
     fn real_detection_runs() {
         let temp = tempfile::tempdir().expect("tempdir");
         let registry = Registry::detect(temp.path());
-        assert_eq!(registry.infos().len(), 3);
+        assert_eq!(registry.infos().len(), 4);
         assert!(!registry.detection().search_path.is_empty());
         let refreshed = registry.refresh();
         assert_eq!(

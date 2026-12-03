@@ -165,9 +165,16 @@ impl Shell {
             .unwrap_or_else(|| registry.default_id());
         let model = self.settings.model_for(wanted.as_str()).map(str::to_owned);
         let efforts = saved_efforts(&self.settings.models);
+        let values = self
+            .settings
+            .harness_settings
+            .iter()
+            .map(|(harness, values)| (HarnessId::new(harness.as_str()), values.clone()))
+            .collect();
         self.chat.update(cx, |chat, cx| {
             chat.set_harnesses(harnesses, cx);
             chat.set_efforts(efforts, cx);
+            chat.set_setting_values(values, cx);
             chat.select(&wanted, model, cx);
         });
         self.set_editor_assist(registry.rewriter(), registry.fact_checker(), cx);
@@ -390,6 +397,16 @@ impl Shell {
                 self.save_settings(cx);
                 self.prepare_harness(harness.clone(), cx);
                 self.sync_library(cx);
+            }
+            ChatEvent::HarnessSettingsChanged { harness, values } => {
+                if values.is_empty() {
+                    self.settings.harness_settings.remove(harness.as_str());
+                } else {
+                    self.settings
+                        .harness_settings
+                        .insert(harness.to_string(), values.clone());
+                }
+                self.save_settings(cx);
             }
             ChatEvent::OpenFile { path } => {
                 self.reveal_source(window, cx);

@@ -12,6 +12,8 @@
 //!   one quick, tool-less call (⌘B); [`ClaudeFactChecker`] /
 //!   [`CodexFactChecker`] verify its claims on the web (⇧⌘B). The
 //!   [`Registry`] picks one of each for what is installed.
+//! - [`PanelHarness`] runs the panel loop: three models that keep
+//!   improving a LaTeX paper for hours, keeping only what the judges prefer.
 //! - [`ScriptedHarness`] replays events, for tests and UI development.
 //!
 //! Every harness implements the [`Harness`] contract of
@@ -29,6 +31,7 @@ mod detect;
 mod discovery;
 mod factcheck;
 mod guard;
+mod panel;
 mod process;
 pub mod prompt;
 mod registry;
@@ -43,6 +46,7 @@ pub use detect::{Detection, FoundTool, FoundVia, PROVIDER_API_KEYS, Setup};
 pub use factcheck::{
     CLAUDE_FACT_CHECK_MODEL, ClaudeFactChecker, CodexFactChecker, FACT_CHECK_TIMEOUT,
 };
+pub use panel::{CAPABILITY_IMPROVE, PANEL, PANEL_PHASES, PanelHarness};
 pub use registry::Registry;
 pub use rewrite::{CLAUDE_FACT_FIX_MODEL, CLAUDE_REWRITE_MODEL, ClaudeRewriter, CodexRewriter};
 pub use scripted::{ScriptStep, ScriptedHarness};
