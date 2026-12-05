@@ -243,7 +243,7 @@ export function AddSourceSheet(props: { courseId: string; onClose: () => void })
             }
           >
             <Show when={busy() === 'save'} fallback="Add source">
-              <Loader size={4} label="Adding the source" class="text-on-accent" />
+              <Loader size={4} label="Adding the source" class="text-on-solid" />
             </Show>
           </Button>
         </div>
@@ -439,7 +439,7 @@ export function SourceSheet(props: { fetcher: FetcherRow; onClose: () => void })
             }
           >
             <Show when={busy() === 'save'} fallback="Save">
-              <Loader size={4} label="Saving" class="text-on-accent" />
+              <Loader size={4} label="Saving" class="text-on-solid" />
             </Show>
           </Button>
         </div>

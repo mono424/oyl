@@ -185,6 +185,7 @@ interface PaperRow {
   created_at: string;
   updated_at: string;
   deleted_at?: string | null;
+  course?: string | null;
 }
 
 export const paperJson = (p: PaperRow) => ({
@@ -197,6 +198,7 @@ export const paperJson = (p: PaperRow) => ({
   created: p.created_at,
   updated: p.updated_at,
   deleted: Boolean(p.deleted_at),
+  course: p.course ?? null,
 });
 
 async function ownedPaper(env: Env, userId: string, raw: unknown): Promise<PaperRow> {
@@ -269,7 +271,21 @@ export async function updatePaper(env: Env, userId: string, raw: unknown, body: 
     if (typeof body.deleted !== 'boolean') throw new BadRequest('`deleted` must be true or false.');
     sets.push(body.deleted ? 'deleted_at = deleted_at ?? time::now()' : 'deleted_at = NONE');
   }
-  if (!sets.length) throw new BadRequest('Nothing to change: send `name`, `main`, `engine` or `deleted`.');
+  // The course the web files the paper under: one of the owner's, or null to unfile it.
+  if ('course' in body) {
+    if (body.course === null) sets.push('course = NONE');
+    else {
+      const course = recordId('course', body.course);
+      const owned = await Surreal.system(env).query<boolean>(
+        'RETURN array::len(SELECT VALUE id FROM type::record($course) WHERE owner = type::record($owner)) > 0',
+        { course, owner: userId },
+      );
+      if (!owned) throw new NotFound('Course not found.');
+      sets.push('course = type::record($course)');
+      vars.course = course;
+    }
+  }
+  if (!sets.length) throw new BadRequest('Nothing to change: send `name`, `main`, `engine`, `deleted` or `course`.');
   const rows = await Surreal.system(env).query<PaperRow[]>(
     `UPDATE type::record($id) SET ${sets.join(', ')} WHERE owner = type::record($owner) RETURN AFTER`,
     vars,

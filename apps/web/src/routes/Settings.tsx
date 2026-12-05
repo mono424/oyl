@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from 'solid-js';
 import { useDb, useQuery } from '@spooky-sync/client-solid';
-import { AudioLines, MessageCircle } from 'lucide-solid';
+import { AudioLines, MessageCircle, Settings2 } from 'lucide-solid';
 import type { schema } from '../schema.gen';
 import { api, MCP_URL } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -8,6 +8,7 @@ import { appearance, setAppearance, type Appearance } from '../lib/theme';
 import { qApiKeys } from '../lib/query';
 import { CopyField, useChatGPTGuide, VOICE_PROMPTS } from '../components/ChatGPTGuide';
 import { Button, Card, Dot, formatDate, inputClass, Segmented } from '../components/ui';
+import { HeaderTitle } from '../components/HeaderSlot';
 
 /** Makes a key for the user's own scripts. The API only hands it out this once. */
 function NewApiKey() {
@@ -72,7 +73,12 @@ export default function SettingsPage() {
 
   return (
     <div class="mx-auto w-full min-w-0 max-w-3xl px-4 py-7 sm:px-8 sm:py-14">
-      <h1 class="font-display text-[30px] font-normal leading-tight tracking-[-0.01em] sm:text-[32px]">ChatGPT</h1>
+      <HeaderTitle>
+        <span class="inline-flex items-center gap-2.5 text-[16px] font-medium tracking-tight">
+          <Settings2 size={18} stroke-width={1.6} /> Settings
+        </span>
+      </HeaderTitle>
+      <h1 class="text-[28px] font-medium leading-tight tracking-[-0.022em] sm:text-[32px]">ChatGPT</h1>
       <p class="mt-1.5 max-w-2xl text-[16px] leading-relaxed text-muted">
         Study with ChatGPT from your own courses: it reads your lectures, progress and past sessions, quizzes you and saves what
         you covered. It can also create courses, add material and upload PDFs, through Oyl's MCP server.

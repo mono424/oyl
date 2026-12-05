@@ -1,66 +1,71 @@
 @import 'tailwindcss';
 
 /*
- * Oyl's look on the web: frosted glass, warm ink, one slate-indigo accent.
- * The tokens mirror crates/oyl-ui/src/theme.rs (the desktop app), light and
- * dark; docs/brand/README.md has the mapping. Components never use color
+ * Oyl's look on the web: a light gray window with the page on a white pane,
+ * warm-free neutral ink, and one orange accent. Components never use color
  * literals, only these tokens through Tailwind (bg-surface, text-muted,
  * text-accent, ...).
  *
- * The window is a pane of glass (--veil) over a warm canvas. Things that
- * float on it are near-opaque sheets (--surface, --raised) with hairline
- * edges, and the text being written sits in a calmer card (--card), or for
- * a document flat on the page, a faint wash of that tone (.oyl-page). Color
- * means something: slate indigo is the accent (the main action, the caret, the
- * selection, citations, what is running), danger, warning and success are
- * for state.
+ * The window is the gray `--canvas`: the sidebar sits on it directly. The page
+ * is a near-white pane (`--veil`) with a hairline edge and rounded corners.
+ * Things on the page are white sheets (`--surface`, `--card`) with hairline
+ * edges; a band of them sits on `--band`. Menus are `--raised`. The main
+ * action is ink (`--solid`), orange is the accent: icons of what you open,
+ * the caret, the selection, citations, what is running. Danger, warning and
+ * success are for state.
  *
  * Light or dark is `data-theme` on <html>, set before the first paint
  * (index.html) and by the toggle (src/lib/theme.ts). A subtree can force
  * dark with data-theme="dark" (the knowledge graph's scene).
  */
 :root {
-  /* Window */
-  --canvas: #e8e5de;
-  --glow: rgb(75 83 144 / 0.07);
-  --veil: rgb(243 241 236 / 0.8);
-  --veil-strong: rgb(251 250 247 / 0.86);
-  /* The card the text being written sits in: a quiet white sheet. */
-  --card: rgb(255 255 255 / 0.78);
-  --card-edge: rgb(0 0 0 / 0.06);
-  /* Floating sheets (cards, inputs) and what overlaps content (menus). */
-  --surface: #fdfcfa;
-  --raised: rgb(255 255 255 / 0.96);
+  /* Window: the gray chrome the sidebar sits on, and the page's pane. */
+  --canvas: #f3f3f4;
+  --glow: transparent;
+  --veil: #fdfdfd;
+  --veil-strong: #ffffff;
+  /* The band a row of document cards sits on. */
+  --band: #f6f6f7;
+  /* The card the text being written sits in: a white sheet. */
+  --card: #ffffff;
+  --card-edge: #ebebee;
+  /* Sheets on the page (cards, inputs) and what overlaps content (menus). */
+  --surface: #ffffff;
+  --raised: rgb(255 255 255 / 0.98);
   /* Fills on any of them: resting, hover, pressed. */
-  --soft: rgb(29 28 26 / 0.05);
-  --hover: rgb(29 28 26 / 0.08);
-  --active: rgb(29 28 26 / 0.11);
+  --soft: rgb(0 0 0 / 0.045);
+  --hover: rgb(0 0 0 / 0.07);
+  --active: rgb(0 0 0 / 0.1);
   /* Hairlines */
   --line: rgb(0 0 0 / 0.08);
-  --line-strong: rgb(0 0 0 / 0.15);
+  --line-strong: rgb(0 0 0 / 0.14);
   /* Ink */
-  --fg: #1d1c1a;
-  --muted: rgb(29 28 26 / 0.66);
-  --faint: rgb(29 28 26 / 0.4);
-  /* The one accent: slate indigo, ink with a little dusk in it. */
-  --accent: #4b5390;
-  --accent-hover: rgb(75 83 144 / 0.88);
-  --accent-soft: rgb(75 83 144 / 0.14);
+  --fg: #1c1c1e;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  /* The main action: ink. */
+  --solid: #1c1c1e;
+  --solid-hover: #3a3a3d;
+  --on-solid: #ffffff;
+  /* The one accent: orange. */
+  --accent: #ef6223;
+  --accent-hover: #e0561a;
+  --accent-soft: rgb(239 98 35 / 0.12);
   --on-accent: #ffffff;
   /* Meaning */
-  --danger: #c6392f;
-  --danger-soft: rgb(198 57 47 / 0.12);
-  --warning: #9a6200;
-  --warning-soft: rgb(154 98 0 / 0.12);
-  --success: #2b7a4b;
-  --success-soft: rgb(43 122 75 / 0.12);
+  --danger: #d9342b;
+  --danger-soft: rgb(217 52 43 / 0.1);
+  --warning: #a16207;
+  --warning-soft: rgb(161 98 7 / 0.12);
+  --success: #1f8a4c;
+  --success-soft: rgb(31 138 76 / 0.12);
   /* Paper: PDF pages and sites are always paper-white. */
   --paper: #ffffff;
-  --selection: rgb(75 83 144 / 0.2);
-  --overlay: rgb(29 28 26 / 0.18);
+  --selection: rgb(239 98 35 / 0.18);
+  --overlay: rgb(0 0 0 / 0.18);
   /* No heavy shadows: a hairline does the work, a shadow only lifts menus. */
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.04), 0 14px 36px -18px rgb(0 0 0 / 0.22);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.035);
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.05), 0 16px 40px -18px rgb(0 0 0 / 0.24);
   /* The knowledge graph's scene, always dark. */
   --scene: #111114;
   color-scheme: light;
@@ -68,44 +73,48 @@
 
 :root[data-theme='dark'],
 [data-theme='dark'] {
-  --canvas: #0c0c0e;
-  --glow: rgb(107 114 168 / 0.05);
-  --veil: rgb(21 21 26 / 0.8);
-  --veil-strong: rgb(17 17 20 / 0.86);
-  /* Recessed: darker than the veil. */
-  --card: rgb(12 12 15 / 0.82);
+  --canvas: #161618;
+  --glow: transparent;
+  --veil: #1c1c1f;
+  --veil-strong: #1f1f22;
+  --band: #202023;
+  --card: #242427;
   --card-edge: rgb(255 255 255 / 0.07);
-  --surface: #1c1c21;
-  --raised: rgb(34 34 39 / 0.96);
+  --surface: #242427;
+  --raised: rgb(40 40 44 / 0.98);
   --soft: rgb(255 255 255 / 0.06);
-  --hover: rgb(255 255 255 / 0.1);
-  --active: rgb(255 255 255 / 0.15);
-  --line: rgb(255 255 255 / 0.09);
-  --line-strong: rgb(255 255 255 / 0.17);
-  --fg: #edecea;
-  --muted: rgb(237 236 234 / 0.65);
-  --faint: rgb(237 236 234 / 0.38);
-  --accent: #6b72a8;
-  --accent-hover: rgb(107 114 168 / 0.88);
-  --accent-soft: rgb(107 114 168 / 0.2);
-  --on-accent: #f4f4fa;
+  --hover: rgb(255 255 255 / 0.09);
+  --active: rgb(255 255 255 / 0.14);
+  --line: rgb(255 255 255 / 0.08);
+  --line-strong: rgb(255 255 255 / 0.15);
+  --fg: #ececed;
+  --muted: #9d9da3;
+  --faint: #69696f;
+  --solid: #ececed;
+  --solid-hover: #d6d6d8;
+  --on-solid: #161618;
+  --accent: #f47a43;
+  --accent-hover: #f68a59;
+  --accent-soft: rgb(244 122 67 / 0.18);
+  --on-accent: #ffffff;
   --danger: #ff7b72;
   --danger-soft: rgb(255 123 114 / 0.16);
   --warning: #f0c355;
   --warning-soft: rgb(240 195 85 / 0.16);
-  --success: #74d19b;
-  --success-soft: rgb(116 209 155 / 0.16);
+  --success: #6fd29a;
+  --success-soft: rgb(111 210 154 / 0.16);
   --paper: #fcfbf8;
-  --selection: rgb(107 114 168 / 0.36);
-  --overlay: rgb(0 0 0 / 0.4);
+  --selection: rgb(244 122 67 / 0.3);
+  --overlay: rgb(0 0 0 / 0.45);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.25);
-  --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.3), 0 14px 36px -18px rgb(0 0 0 / 0.7);
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 40px -18px rgb(0 0 0 / 0.7);
   color-scheme: dark;
 }
 
 @theme inline {
   --color-canvas: var(--canvas);
   --color-veil: var(--veil);
+  --color-band: var(--band);
   --color-card: var(--card);
   --color-surface: var(--surface);
   --color-raised: var(--raised);
@@ -117,6 +126,9 @@
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
+  --color-solid: var(--solid);
+  --color-solid-hover: var(--solid-hover);
+  --color-on-solid: var(--on-solid);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-soft: var(--accent-soft);
@@ -154,13 +166,6 @@ body {
   -webkit-font-smoothing: antialiased;
   letter-spacing: -0.005em;
 }
-/* A faint warm light behind the glass, so the window reads as a pane. */
-body {
-  background-image:
-    radial-gradient(60rem 40rem at 10% -10%, var(--glow), transparent 70%),
-    radial-gradient(50rem 36rem at 105% 110%, var(--glow), transparent 70%);
-  background-attachment: fixed;
-}
 ::selection { background: var(--selection); }
 
 html { -webkit-text-size-adjust: 100%; }
@@ -195,14 +200,10 @@ input, textarea { caret-color: var(--accent); }
     }
   }
 
-  /* The window: one pane of frosted glass with a hairline edge. */
-  .oyl-window {
-    background: var(--veil);
-    -webkit-backdrop-filter: blur(28px) saturate(1.4);
-    backdrop-filter: blur(28px) saturate(1.4);
-  }
+  /* The page: a near-white pane beside the sidebar, with a hairline edge. */
+  .oyl-pane { background: var(--veil); }
   @media (min-width: 768px) {
-    .oyl-window { border: 1px solid var(--line); border-radius: 16px; }
+    .oyl-pane { border: 1px solid var(--line); border-radius: 14px; }
   }
   /* The card the text being written sits in (Oyl's editor card). */
   .oyl-card {
@@ -395,20 +396,59 @@ input, textarea { caret-color: var(--accent); }
 @keyframes focus-in { from { opacity: 0; transform: translateX(-6px); } }
 .focus-in { animation: focus-in 0.3s cubic-bezier(0.32, 0.72, 0, 1) both; }
 
+/* A page's controls in the page's bar (components/HeaderSlot.tsx), between its title and its actions. */
+.header-column { display: flex; width: 100%; min-width: 0; }
+
 /*
- * A page's controls in the top bar (components/HeaderSlot.tsx), lined up with
- * the page's centered column (--page-column, the lecture's 48rem) but never
- * under the account menu (--account-w, which the top bar measures).
+ * Pages in the window's look (components/page.tsx): a wide column, a band of
+ * document cards whose text fades out, and lists in two columns.
  */
-@media (min-width: 768px) {
-  .header-column {
-    width: 100%;
-    max-width: var(--page-column, 48rem);
-    margin-inline: auto;
-    padding-left: 2rem;
-    padding-right: max(2rem, calc(var(--account-w, 10rem) + 0.75rem - max(0px, (100% - var(--page-column, 48rem)) / 2)));
-  }
+.page-column { width: 100%; max-width: 1180px; margin-inline: auto; padding: 2rem 1rem 6rem; }
+@media (min-width: 640px) { .page-column { padding: 3rem 2rem 7rem; } }
+@media (min-width: 1024px) { .page-column { padding: 4rem 3.5rem 7.5rem; } }
+@media (min-width: 1280px) { .page-column { padding: 4.5rem 6.5rem 7.5rem; } }
+
+.doc-band {
+  margin: 2.75rem -1rem 0;
+  padding: 1.5rem 1rem 0;
+  background: var(--band);
+  -webkit-mask-image: linear-gradient(#000 0, #000 calc(100% - 6rem), transparent);
+  mask-image: linear-gradient(#000 0, #000 calc(100% - 6rem), transparent);
 }
+.doc-band-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 78%;
+  gap: 1rem;
+  margin: 0 -1rem;
+  padding: 0 1rem 1.75rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 1rem;
+  scrollbar-width: none;
+}
+.doc-band-row > * { scroll-snap-align: start; }
+@media (min-width: 640px) {
+  .doc-band { margin-inline: -2rem; padding: 2rem 2rem 0; border-radius: 22px; }
+  .doc-band-row { grid-auto-columns: minmax(13.5rem, 31%); margin: 0 -2rem; padding: 0 2rem 1.75rem; scroll-padding-inline: 2rem; }
+}
+@media (min-width: 1100px) {
+  .doc-band { margin-inline: -3rem; padding: 3rem 3rem 0; }
+  .doc-band-row { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2.25rem; margin: 0; padding: 0 0 1.75rem; overflow: visible; }
+}
+/* A card's text fades out toward its foot, like a page that goes on. */
+.doc-fade {
+  -webkit-mask-image: linear-gradient(#000 38%, rgb(0 0 0 / 0.35) 70%, transparent 96%);
+  mask-image: linear-gradient(#000 38%, rgb(0 0 0 / 0.35) 70%, transparent 96%);
+}
+.doc-fade h4 { margin: 0 0 0.55rem; font-size: 10.5px; font-weight: 600; color: var(--fg); }
+.doc-fade h5 { margin: 1.1rem 0 0.55rem; font-size: 10.5px; font-weight: 500; color: var(--muted); }
+.doc-fade p { margin: 0 0 0.85rem; }
+.doc-fade ul { margin: 0 0 0.85rem; padding-left: 0.95rem; list-style: disc; }
+/* Sheets behind a card that holds more than one page. */
+.doc-sheet { position: absolute; inset: 0; border: 1px solid var(--card-edge); border-radius: 10px; background: var(--card); }
+.doc-sheet.one { transform: translate(-7px, 5px) rotate(-2.4deg); }
+.doc-sheet.two { transform: translate(6px, -4px) rotate(1.8deg); }
 
 /*
  * Glass sheet: Oyl's raised glass over a dimmed page. A bottom sheet on
@@ -486,13 +526,13 @@ html:has(.glass-sheet[open]) { overflow: hidden; }
 @keyframes sheet-fade { from { opacity: 0; } }
 @keyframes sheet-fade-out { to { opacity: 0; } }
 
-/* The one big call to action: the accent, flat, no glow. */
+/* The one big call to action: ink, flat, no glow. */
 .cta-glow {
-  background-color: var(--accent);
-  color: var(--on-accent);
+  background-color: var(--solid);
+  color: var(--on-solid);
   transition: transform 0.15s ease, background-color 0.2s ease;
 }
-.cta-glow:hover { background-color: var(--accent-hover); }
+.cta-glow:hover { background-color: var(--solid-hover); }
 .cta-glow:active { transform: scale(0.98); }
 .cta-glow .cta-arrow { transition: transform 0.2s ease; }
 .cta-glow:hover .cta-arrow { transform: translate(2px, -2px); }

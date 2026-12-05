@@ -1,12 +1,13 @@
 import { Route, Router, useLocation, useParams, type RouteSectionProps } from '@solidjs/router';
-import { type Component, createEffect, createSignal, lazy, on, type ParentProps, Show } from 'solid-js';
+import { type Component, createEffect, createSignal, lazy, on, onCleanup, type ParentProps, Show } from 'solid-js';
 import { Sp00kyProvider } from '@spooky-sync/client-solid';
 import { dbConfig } from './db';
 import { AuthProvider, useAuth } from './lib/auth';
 import { AuthScreen } from './components/AuthScreen';
 import { ChatGPTGuideProvider } from './components/ChatGPTGuide';
 import { HeaderSlotProvider, useFocused } from './components/HeaderSlot';
-import { RecentSessions, Sidebar } from './components/Sidebar';
+import { Palette } from './components/Palette';
+import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { Loader } from './components/ui';
 import Home from './routes/Home';
@@ -26,30 +27,39 @@ const SitePage = lazy(() => import('./routes/Site'));
 const CloudPapersPage = lazy(() => import('./routes/CloudPapers'));
 const CloudPaperPage = lazy(() => import('./routes/CloudPaper'));
 
-/** The app window: top bar, sidebar, content, one pane of glass on the canvas. */
+/** The app window: the sidebar on the gray, the page in its pane beside it. */
 function Layout(props: RouteSectionProps) {
   const auth = useAuth();
   return (
     <Show when={auth.userId()} fallback={<AuthScreen />}>
-      <div class="app-viewport h-dvh">
-        <div class="oyl-window flex h-full flex-col overflow-hidden">
-          <ChatGPTGuideProvider>
-            <HeaderSlotProvider>
-              <Frame>{props.children}</Frame>
-            </HeaderSlotProvider>
-          </ChatGPTGuideProvider>
-        </div>
+      <div class="app-viewport relative flex h-dvh bg-canvas">
+        <ChatGPTGuideProvider>
+          <HeaderSlotProvider>
+            <Frame>{props.children}</Frame>
+          </HeaderSlotProvider>
+        </ChatGPTGuideProvider>
       </div>
     </Show>
   );
 }
 
-/** Top bar, sidebars and the page. A page in focus (the graph) hides the sidebars. */
+/** Sidebar, bar and page. A page in focus (an editor, the graph) hides the sidebar. */
 function Frame(props: ParentProps) {
   const location = useLocation();
   const focused = useFocused();
   const [menuOpen, setMenuOpen] = createSignal(false);
+  const [searching, setSearching] = createSignal(false);
   createEffect(on(() => location.pathname, () => setMenuOpen(false)));
+
+  // ⌘K (Ctrl+K) searches from anywhere.
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      setSearching((v) => !v);
+    }
+  };
+  document.addEventListener('keydown', onKey);
+  onCleanup(() => document.removeEventListener('keydown', onKey));
 
   // A new page fades in. Opacity only: a transform on <main> would become the
   // containing block of the pages' fixed buttons and shift them mid-fade.
@@ -67,17 +77,19 @@ function Frame(props: ParentProps) {
 
   return (
     <>
-      <TopBar menuOpen={menuOpen()} onMenu={() => setMenuOpen(!menuOpen())} />
-      <div class="relative flex min-h-0 flex-1">
-        {/* In focus the sidebars fold away (.side-fold), still mounted so their live queries stay. */}
-        <div class={`side-fold ${focused() ? 'md:w-0 md:opacity-0' : 'md:w-[288px]'}`} inert={focused()}>
-          <Sidebar open={menuOpen()} onClose={() => setMenuOpen(false)} />
-        </div>
-        <main ref={main} class="scroll-quiet min-w-0 flex-1 overflow-y-auto overscroll-contain">{props.children}</main>
-        <div class={`side-fold justify-end ${focused() ? 'w-0 opacity-0' : 'xl:w-[288px]'}`} inert={focused()}>
-          <RecentSessions />
-        </div>
+      {/* In focus the sidebar folds away (.side-fold), still mounted so its live queries stay. */}
+      <div class={`side-fold ${focused() ? 'md:w-0 md:opacity-0' : 'md:w-[268px]'}`} inert={focused()}>
+        <Sidebar open={menuOpen()} onClose={() => setMenuOpen(false)} onSearch={() => setSearching(true)} />
       </div>
+      <section class="oyl-pane relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <TopBar menuOpen={menuOpen()} onMenu={() => setMenuOpen(!menuOpen())} />
+        <main ref={main} class="scroll-quiet relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {props.children}
+        </main>
+      </section>
+      <Show when={searching()}>
+        <Palette onClose={() => setSearching(false)} />
+      </Show>
     </>
   );
 }

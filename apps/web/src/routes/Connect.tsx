@@ -63,7 +63,7 @@ function AssistantConsent() {
   return (
     <Card class="p-5 sm:p-8">
       <span class="mb-5 flex h-12 w-12 items-center justify-center rounded-lg bg-soft text-muted"><Link2 size={23} stroke-width={1.6} /></span>
-      <h1 class="font-display text-[28px] font-normal leading-tight tracking-[-0.01em]">Connect your assistant</h1>
+      <h1 class="text-[28px] font-medium leading-tight tracking-[-0.022em]">Connect your assistant</h1>
       <Show when={consent.loading}><Loader size={6} label="Checking your connection request" class="mt-5 text-faint" /></Show>
       <Show when={consent.error}>
         <p class="mt-4 break-words text-[15px] text-danger" role="alert">{consent.error?.message ?? 'This connection request has expired.'}</p>
@@ -89,7 +89,7 @@ function AssistantConsent() {
           </p>
           <Show when={error()}><p class="mt-4 break-words text-[14px] text-danger" role="alert">{error()}</p></Show>
           <div class="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-            <Button disabled={busy()} onClick={() => decide(true)}><Show when={busy()} fallback={<>Allow access<ArrowUpRight size={16} /></>}><Loader size={4} label="Connecting" class="text-on-accent" /></Show></Button>
+            <Button disabled={busy()} onClick={() => decide(true)}><Show when={busy()} fallback={<>Allow access<ArrowUpRight size={16} /></>}><Loader size={4} label="Connecting" class="text-on-solid" /></Show></Button>
             <Button variant="ghost" disabled={busy()} onClick={() => decide(false)}>Cancel</Button>
           </div>
         </>}
@@ -132,7 +132,7 @@ function DeviceApproval() {
   return (
     <Card class="p-5 sm:p-8">
       <span class="mb-5 flex h-12 w-12 items-center justify-center rounded-lg bg-soft text-muted"><Laptop size={23} stroke-width={1.6} /></span>
-      <h1 class="font-display text-[28px] font-normal leading-tight tracking-[-0.01em]">Connect Oyl on your Mac</h1>
+      <h1 class="text-[28px] font-medium leading-tight tracking-[-0.022em]">Connect Oyl on your Mac</h1>
       <Show
         when={code()}
         fallback={
@@ -203,7 +203,7 @@ function DeviceApproval() {
               <Show when={error()}><p class="mt-4 break-words text-[14px] text-danger" role="alert">{error()}</p></Show>
               <div class="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <Button disabled={busy()} onClick={() => decide(true)}>
-                  <Show when={busy()} fallback={<>Allow</>}><Loader size={4} label="Connecting" class="text-on-accent" /></Show>
+                  <Show when={busy()} fallback={<>Allow</>}><Loader size={4} label="Connecting" class="text-on-solid" /></Show>
                 </Button>
                 <Button variant="ghost" disabled={busy()} onClick={() => decide(false)}>Decline</Button>
               </div>

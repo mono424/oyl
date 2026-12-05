@@ -11,7 +11,7 @@ import { useCourse } from '../lib/query';
  * folder and name as the course page shows them, cut short, back to it
  * (to the course page's `tab`, the editor's own list).
  */
-export function CourseCrumb(props: { courseKey: string; tab?: 'homework' | 'documents' | 'sites' }) {
+export function CourseCrumb(props: { courseKey: string; tab?: 'material' | 'homework' | 'documents' | 'sites' | 'sessions' | 'papers' }) {
   const db = useDb<typeof schema>();
   const auth = useAuth();
   const course = useCourse(db, auth.userId, () => `course:${props.courseKey}`);
@@ -30,7 +30,7 @@ export function CourseCrumb(props: { courseKey: string; tab?: 'homework' | 'docu
         fill-opacity="0.18"
         aria-hidden="true"
       />
-      <span class="min-w-0 truncate text-[16px] font-semibold tracking-tight sm:text-[17px]">{course.data()?.title ?? 'Course'}</span>
+      <span class="min-w-0 truncate text-[16px] font-medium tracking-tight">{course.data()?.title ?? 'Course'}</span>
     </A>
   );
 }

@@ -9,6 +9,7 @@ import { idKey } from '../lib/ids';
 import { qCloudPapers } from '../lib/query';
 import { EngineChip } from '../components/EngineChip';
 import { Card, formatDate, Loader } from '../components/ui';
+import { HeaderTitle } from '../components/HeaderSlot';
 
 /** The papers Oyl on the user's Macs synced to the account, latest change first. */
 export default function CloudPapersPage() {
@@ -20,9 +21,12 @@ export default function CloudPapersPage() {
 
   return (
     <div class="mx-auto w-full min-w-0 max-w-3xl px-4 pb-6 pt-6 sm:px-8 sm:pb-14 sm:pt-5">
-      <h1 class="font-display text-[28px] font-normal leading-tight tracking-[-0.01em] sm:text-[32px]">Papers</h1>
+      <HeaderTitle>
+        <span class="text-[16px] font-medium tracking-tight">All papers</span>
+      </HeaderTitle>
+      <h1 class="text-[28px] font-medium leading-tight tracking-[-0.022em] sm:text-[32px]">Papers</h1>
       <p class="mt-1.5 text-[15px] leading-relaxed text-muted sm:text-[16px]">
-        The papers you write in Oyl on your Mac, synced to your account. Open one to write in it here: your Mac and this page follow each other as you type.
+        The papers you write in Oyl on your Mac, synced to your account. File one under a course from the course's Papers tab. Open one to write in it here: your Mac and this page follow each other as you type.
       </p>
 
       <Card class="mt-6 p-1.5 sm:mt-8 sm:p-2">

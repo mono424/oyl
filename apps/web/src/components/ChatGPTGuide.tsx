@@ -134,7 +134,7 @@ function GuideDialog(props: { connected: boolean; onClose: () => void }) {
                 onClick={openChatGPT}
               >
                 <span class="flex-1 text-left">Open ChatGPT Plugins</span>
-                <span class="cta-arrow inline-flex h-10 w-10 items-center justify-center rounded-md bg-on-accent/15 sm:h-8 sm:w-8">
+                <span class="cta-arrow inline-flex h-10 w-10 items-center justify-center rounded-md bg-on-solid/15 sm:h-8 sm:w-8">
                   <ArrowUpRight size={18} stroke-width={2.25} />
                 </span>
               </button>

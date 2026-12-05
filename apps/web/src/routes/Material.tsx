@@ -12,7 +12,8 @@ import { createHomework } from '../lib/homework';
 import { createDocumentFromMaterial } from '../lib/documents';
 import { useAuth } from '../lib/auth';
 import { Button, buttonClass, inputClass, Loader, PageLoader, StatusText } from '../components/ui';
-import { HeaderActions, SideActions } from '../components/HeaderSlot';
+import { HeaderActions, HeaderTitle } from '../components/HeaderSlot';
+import { CourseCrumb } from '../components/CourseCrumb';
 import { LecturePlace } from '../components/LecturePlace';
 import { PdfViewer } from '../components/PdfViewer';
 
@@ -133,9 +134,15 @@ export default function MaterialPage() {
     <Show when={material.data()} fallback={material.isLoading() ? <PageLoader /> : <div class="p-10 text-muted">Material not found.</div>}>
       {(m) => (
         <div class="min-h-full min-w-0">
+          <HeaderTitle>
+            <div class="flex min-w-0 items-center gap-2">
+              <CourseCrumb courseKey={params.courseKey ?? ''} tab="material" />
+              <span class="text-faint">/</span>
+              <span class="min-w-0 truncate text-[16px] font-medium tracking-tight max-sm:hidden">{m().title}</span>
+            </div>
+          </HeaderTitle>
           <HeaderActions>
-            {/* Lined up with the lecture column below it (the editor is wider). */}
-            <div class="header-column flex min-w-0 flex-1 items-center gap-2" style={{ '--page-column': editing() ? (isTex() ? '80rem' : '56rem') : isPdf() ? '64rem' : '48rem' }}>
+            <div class="header-column flex min-w-0 flex-1 items-center gap-2 pl-2">
               <span class="pointer-events-auto hidden min-w-0 truncate md:inline-flex">
                 <StatusText status={m().status} detail={m().status_detail} />
               </span>
@@ -165,23 +172,19 @@ export default function MaterialPage() {
                   </Button>
                   <Button size="sm" disabled={saving()} onClick={save}>
                     <Show when={saving()} fallback="Save">
-                      <Loader size={4} label="Saving" class="text-on-accent" />
+                      <Loader size={4} label="Saving" class="text-on-solid" />
                     </Show>
                   </Button>
                 </Show>
               </div>
             </div>
           </HeaderActions>
-          {/* Wide windows keep the reading place in the recent sessions column; narrower ones under the title. */}
-          <Show when={!editing()}>
-            <SideActions>{place()}</SideActions>
-          </Show>
 
           <Show
             when={editing()}
             fallback={
               <article class={`mx-auto w-full min-w-0 px-4 pb-12 pt-6 sm:px-8 sm:pt-5 ${isPdf() ? 'max-w-5xl' : 'max-w-3xl'}`}>
-                <h1 class="break-words font-display text-[24px] font-normal leading-tight tracking-[-0.01em] sm:text-[32px]">{m().title}</h1>
+                <h1 class="break-words text-[24px] font-medium leading-tight tracking-[-0.022em] sm:text-[32px]">{m().title}</h1>
                 <Show when={meta() || m().source_url || isTex()}>
                   <p class="mt-1.5 break-words text-[14px] text-muted">
                     {meta()}
@@ -206,7 +209,7 @@ export default function MaterialPage() {
                 <div class="mt-2 md:hidden">
                   <StatusText status={m().status} detail={m().status_detail} />
                 </div>
-                {place('mt-4 max-w-sm xl:hidden')}
+                {place('mt-4 max-w-sm')}
                 <div class="mt-8">
                   <Show
                     when={isPdf()}

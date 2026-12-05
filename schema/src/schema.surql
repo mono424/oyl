@@ -118,6 +118,8 @@ DEFINE EVENT OVERWRITE course_deleted ON TABLE course WHEN $event = "DELETE" THE
   DELETE homework WHERE course = $before.id;
   DELETE document WHERE course = $before.id;
   DELETE site WHERE course = $before.id;
+  -- Papers belong to the Mac they sync from: they stay, no longer filed.
+  UPDATE paper_sync SET course = NONE WHERE course = $before.id;
 };
 
 -- ##################################################################
@@ -745,6 +747,9 @@ DEFINE FIELD OVERWRITE created_at ON TABLE paper_sync TYPE datetime DEFAULT time
 DEFINE FIELD OVERWRITE updated_at ON TABLE paper_sync TYPE datetime VALUE time::now();
 -- Soft delete: set when the paper is removed from the cloud, NONE when restored.
 DEFINE FIELD OVERWRITE deleted_at ON TABLE paper_sync TYPE option<datetime>;
+-- The course the paper is filed under on the web, set through the API
+-- (PATCH /api/sync/papers/:id). NONE = not filed under a course yet.
+DEFINE FIELD OVERWRITE course ON TABLE paper_sync TYPE option<record<course>>;
 
 DEFINE INDEX OVERWRITE paper_sync_owner ON TABLE paper_sync FIELDS owner;
 

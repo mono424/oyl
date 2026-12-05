@@ -34,9 +34,9 @@ export function AuthScreen() {
         <div class="hidden md:block">
           <div class="flex items-center gap-3">
             <Logo class="h-10 w-10" />
-            <span class="font-display text-[24px]">Oyl</span>
+            <span class="text-[22px] font-medium tracking-tight">Oyl</span>
           </div>
-          <h1 class="mt-7 font-display text-[40px] font-normal leading-[1.12] tracking-[-0.01em]">Talk through today’s lecture in ChatGPT.</h1>
+          <h1 class="mt-7 text-[38px] font-medium leading-[1.12] tracking-[-0.025em]">Talk through today’s lecture in ChatGPT.</h1>
           <p class="mt-4 max-w-md text-[17px] leading-relaxed text-muted">
             Add slides and notes to a course. Then ChatGPT voice explains the material, answers your questions and quizzes you from it,
             out loud.
@@ -62,7 +62,7 @@ export function AuthScreen() {
         <Card class="min-w-0 p-5 sm:p-7">
           <div class="mb-6 flex items-center gap-3 md:hidden">
             <Logo class="h-8 w-8" />
-            <span class="font-display text-[20px]">Oyl</span>
+            <span class="text-[19px] font-medium tracking-tight">Oyl</span>
           </div>
           <Segmented
             label="Account"

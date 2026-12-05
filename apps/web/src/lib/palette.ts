@@ -1,15 +1,14 @@
 /**
- * Divider-tab colors a course can carry. Keys are stored on `course.color`.
- * Quiet, dusty tones that sit beside Oyl's one slate-indigo accent without competing
- * with it.
+ * The colors a course can carry, on its folder icon. Keys are stored on
+ * `course.color`. Clear, saturated tones like the icons beside them.
  */
 export const COURSE_COLORS = {
-  blue: '#9aaec4',
-  orange: '#d4a07c',
-  green: '#9cb89e',
-  lilac: '#b6a3c2',
-  yellow: '#d2b56c',
-  red: '#cc958f',
+  blue: '#2f7cf6',
+  orange: '#f0662a',
+  green: '#22a55b',
+  lilac: '#8b5cf6',
+  yellow: '#e9a800',
+  red: '#ee4b3b',
 } as const;
 
 export type CourseColor = keyof typeof COURSE_COLORS;
@@ -28,3 +27,17 @@ export const LANGUAGES: { code: string; label: string }[] = [
   { code: 'pl', label: 'Polish' },
   { code: 'tr', label: 'Turkish' },
 ];
+
+/** The color of a kind of thing in lists and cards: PDFs red, notes blue, LaTeX and homework green, ... */
+export const KIND_COLORS = {
+  pdf: COURSE_COLORS.red,
+  markdown: COURSE_COLORS.blue,
+  text: COURSE_COLORS.blue,
+  tex: COURSE_COLORS.green,
+  homework: COURSE_COLORS.green,
+  document: COURSE_COLORS.orange,
+  session: COURSE_COLORS.lilac,
+  paper: COURSE_COLORS.yellow,
+} as const;
+
+export const kindColor = (kind: string) => KIND_COLORS[kind as keyof typeof KIND_COLORS] ?? COURSE_COLORS.blue;

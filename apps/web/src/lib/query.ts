@@ -168,3 +168,15 @@ export const qAttention = (db: Db, userId: string) =>
 /** The latest study sessions across all courses, with their course and lecture. */
 export const qRecentCalls = (db: Db, userId: string, limit = 8) =>
   db.query('call').where({ owner: userId }).related('course').related('material').orderBy('started_at', 'desc').limit(limit).build();
+
+/** The latest-changed documents across all courses: cards on the home page. */
+export const qRecentDocuments = (db: Db, userId: string, limit = 2) =>
+  db.query('document').where({ owner: userId }).orderBy('updated_at', 'desc').limit(limit).build();
+
+/** The latest-changed lectures that are ready, across all courses: cards on the home page. */
+export const qRecentMaterials = (db: Db, userId: string, limit = 2) =>
+  db.query('material').where({ owner: userId, status: 'ready' }).orderBy('updated_at', 'desc').limit(limit).build();
+
+/** A course's study sessions, newest first, with their lecture. */
+export const qCourseCalls = (db: Db, courseId: string, limit = 100) =>
+  db.query('call').where({ course: courseId }).related('material').orderBy('started_at', 'desc').limit(limit).build();

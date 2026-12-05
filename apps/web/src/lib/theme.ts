@@ -11,8 +11,8 @@ export type Appearance = 'system' | 'light' | 'dark';
 const KEY = 'oyl:appearance';
 const media = matchMedia('(prefers-color-scheme: dark)');
 
-/** The browser chrome's color: Oyl's veil, light and dark. */
-const CHROME = { light: '#f3f1ec', dark: '#15151a' } as const;
+/** The browser chrome's color: the window's gray, light and dark. */
+const CHROME = { light: '#f3f3f4', dark: '#161618' } as const;
 
 function stored(): Appearance {
   try {

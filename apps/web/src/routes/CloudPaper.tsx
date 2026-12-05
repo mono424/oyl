@@ -27,6 +27,7 @@ import { qPaperFiles, qPaperRevisions, useCloudPaper } from '../lib/query';
 import { textChanges } from '../lib/text-diff';
 import { EngineChip } from '../components/EngineChip';
 import { Focus, HeaderEndActions, HeaderTitle } from '../components/HeaderSlot';
+import { CourseCrumb } from '../components/CourseCrumb';
 import { SidePanel } from '../components/SidePanel';
 import { VersionChanges } from '../components/Versions';
 import { download, DownloadMenu } from '../components/DownloadMenu';
@@ -613,11 +614,19 @@ function Workspace(props: { paper: () => PaperRow; revisions: () => RevisionRow[
       <Focus />
       <HeaderTitle>
         <div class="flex min-w-0 items-center gap-2.5">
-          <A href="/papers" class="shrink-0 text-[16px] font-semibold tracking-tight text-muted transition-colors hover:text-fg sm:text-[17px]">
-            Papers
-          </A>
+          <Show when={props.paper().course} fallback={<A href="/papers" class="shrink-0 text-[16px] tracking-tight text-muted transition-colors hover:text-fg">Papers</A>}>
+            {(course) => (
+              <>
+                <CourseCrumb courseKey={idKey(course())} tab="papers" />
+                <span class="text-faint max-sm:hidden">/</span>
+                <A href={`/courses/${idKey(course())}?tab=papers`} class="shrink-0 text-[16px] tracking-tight text-muted transition-colors hover:text-fg max-sm:hidden">
+                  Papers
+                </A>
+              </>
+            )}
+          </Show>
           <span class="text-faint">/</span>
-          <h1 class="min-w-0 truncate text-[16px] font-semibold tracking-tight sm:text-[17px]" title={props.paper().name}>
+          <h1 class="min-w-0 truncate text-[16px] font-medium tracking-tight" title={props.paper().name}>
             {props.paper().name}
           </h1>
           <EngineChip engine={props.paper().engine} class="max-sm:hidden" />

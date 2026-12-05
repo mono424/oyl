@@ -12,6 +12,17 @@ sheets with hairline edges; the text being written sits in a calmer card; color
 means something (the accent, danger, warning, success) and nothing else is
 colored. No heavy shadows.
 
+## The web app's window look
+
+The web app (`apps/web/src/styles/global.css`) has moved to a window look of
+its own: the sidebar on a neutral gray (`--canvas` `#F3F3F4`), the page on a
+near-white pane with a hairline edge and 14 px corners (`--veil`, `.oyl-pane`),
+document cards on a band (`--band`), tabs and bar actions as pills, an orange
+accent (`#EF6223`) and ink for the main action (`--solid`, `--on-solid`).
+Courses carry clear colors (`apps/web/src/lib/palette.ts`). Until the desktop
+app and the landing page move with it, the web tokens below no longer mirror
+`theme.rs` value for value; the names and their roles are the same.
+
 ## Light and dark
 
 `data-theme="light" | "dark"` on `<html>` picks the palette. An inline script

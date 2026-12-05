@@ -391,6 +391,16 @@ export type CommitAnswer =
  * Makes a new revision of a synced paper (author `web`) on `parent`, which must
  * be its head: the desktop pulls it like any other. The blobs must be stored.
  */
+/** Files a synced paper under one of the user's courses, or with `null` under none. */
+export async function setPaperCourse(db: Db, paperId: string, course: string | null): Promise<void> {
+  const res = await syncRequest(db, `/papers/${encodeURIComponent(paperId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ course }),
+  });
+  if (!res.ok) throw await syncFailure(res);
+}
+
 export async function commitPaperRevision(db: Db, paperId: string, body: { parent: string | null; files: SyncFiles; message?: string }): Promise<CommitAnswer> {
   const res = await syncRequest(db, `/papers/${encodeURIComponent(paperId)}/revisions`, {
     method: 'POST',

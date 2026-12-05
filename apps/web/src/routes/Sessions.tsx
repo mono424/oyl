@@ -7,8 +7,9 @@ import { idKey } from '../lib/ids';
 import { modeLabel, viaLabel } from '../lib/modes';
 import { qRecentCalls } from '../lib/query';
 import { Card, Dot, formatDate, Loader } from '../components/ui';
+import { HeaderTitle } from '../components/HeaderSlot';
 
-/** Every study session, newest first: saved by ChatGPT, or an earlier voice call. */
+/** Every study session across courses, newest first (each course lists its own under Sessions). */
 export default function SessionsPage() {
   const db = useDb<typeof schema>();
   const auth = useAuth();
@@ -16,7 +17,10 @@ export default function SessionsPage() {
 
   return (
     <div class="mx-auto w-full min-w-0 max-w-3xl px-4 pb-6 pt-6 sm:px-8 sm:pb-14 sm:pt-5">
-      <h1 class="font-display text-[28px] font-normal leading-tight tracking-[-0.01em] sm:text-[32px]">Sessions</h1>
+      <HeaderTitle>
+        <span class="text-[16px] font-medium tracking-tight">All sessions</span>
+      </HeaderTitle>
+      <h1 class="text-[28px] font-medium leading-tight tracking-[-0.022em] sm:text-[32px]">Sessions</h1>
       <p class="mt-1.5 text-[15px] leading-relaxed text-muted sm:text-[16px]">
         The study sessions ChatGPT saved, with their recap, and your earlier calls.
       </p>

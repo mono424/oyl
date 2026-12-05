@@ -224,6 +224,7 @@ export const schema = {
      * - `fetchers` → `fetcher` (many)
      * - `homeworks` → `homework` (many)
      * - `materials` → `material` (many)
+     * - `paper_syncs` → `paper_sync` (many)
      * - `sites` → `site` (many)
      *
      * @example
@@ -268,6 +269,7 @@ export const schema = {
         fetchers: { type: 'string' as const, array: true, optional: true },
         homeworks: { type: 'string' as const, array: true, optional: true },
         materials: { type: 'string' as const, array: true, optional: true },
+        paper_syncs: { type: 'string' as const, array: true, optional: true },
         sites: { type: 'string' as const, array: true, optional: true },
       },
       primaryKey: ['id'] as const
@@ -965,6 +967,7 @@ export const schema = {
      * `paper_sync` table.
      *
      * Relationships:
+     * - `course` → `course` (one)
      * - `head` → `paper_revision` (one)
      * - `owner` → `user` (one)
      * - `paper_files` → `paper_file` (many)
@@ -982,6 +985,12 @@ export const schema = {
          * Record ID. Pass the full `'<table>:<id>'` string when reading or writing.
          */
         id: { type: 'string' as const, recordId: true, optional: false },
+        /**
+         * `course?` — string
+         *
+         * Record ID. Pass the full `'<table>:<id>'` string when reading or writing.
+         */
+        course: { type: 'string' as const, recordId: true, optional: true },
         /**
          * `created_at` — string
          *
@@ -1296,6 +1305,12 @@ export const schema = {
     },
     {
       from: 'course' as const,
+      field: 'paper_syncs' as const,
+      to: 'paper_sync' as const,
+      cardinality: 'many' as const
+    },
+    {
+      from: 'course' as const,
       field: 'sites' as const,
       to: 'site' as const,
       cardinality: 'many' as const
@@ -1527,6 +1542,12 @@ export const schema = {
       field: 'paper_syncs' as const,
       to: 'paper_sync' as const,
       cardinality: 'many' as const
+    },
+    {
+      from: 'paper_sync' as const,
+      field: 'course' as const,
+      to: 'course' as const,
+      cardinality: 'one' as const
     },
     {
       from: 'paper_sync' as const,
@@ -1849,6 +1870,8 @@ DEFINE EVENT OVERWRITE course_deleted ON TABLE course WHEN $event = "DELETE" THE
   DELETE homework WHERE course = $before.id;
   DELETE document WHERE course = $before.id;
   DELETE site WHERE course = $before.id;
+  -- Papers belong to the Mac they sync from: they stay, no longer filed.
+  UPDATE paper_sync SET course = NONE WHERE course = $before.id;
 };
 
 -- ##################################################################
@@ -2402,6 +2425,9 @@ DEFINE FIELD OVERWRITE created_at ON TABLE paper_sync TYPE option<datetime> DEFA
 DEFINE FIELD OVERWRITE updated_at ON TABLE paper_sync TYPE option<datetime>;
 -- Soft delete: set when the paper is removed from the cloud, NONE when restored.
 DEFINE FIELD OVERWRITE deleted_at ON TABLE paper_sync TYPE option<datetime>;
+-- The course the paper is filed under on the web, set through the API
+-- (PATCH /api/sync/papers/:id). NONE = not filed under a course yet.
+DEFINE FIELD OVERWRITE course ON TABLE paper_sync TYPE option<record<course>>;
 
 DEFINE INDEX OVERWRITE paper_sync_owner ON TABLE paper_sync FIELDS owner;
 

@@ -256,6 +256,23 @@ test('paper sync end to end: device sign-in, papers, blobs, commits and permissi
       const renamed = await call('PATCH', `/papers/${enc(paper)}`, { token: device, json: { name: 'PhD thesis', main: 'thesis.typ' } });
       assert.equal(renamed.body.name, 'PhD thesis');
       assert.equal(renamed.body.main, 'thesis.typ');
+      assert.equal(renamed.body.course, null);
+
+      // Filed under one of the owner's courses on the web, never another account's.
+      await db.query(`CREATE course:c1 CONTENT { owner: user:u1, title: 'Linear Algebra' };
+        CREATE course:c2 CONTENT { owner: user:u2, title: 'Theirs' };`);
+      assert.equal((await call('PATCH', `/papers/${enc(paper)}`, { token: web1, json: { course: 'course:c2' } })).status, 404);
+      assert.equal((await call('PATCH', `/papers/${enc(paper)}`, { token: web1, json: { course: 'paper_sync:x' } })).status, 400);
+      const filed = await call('PATCH', `/papers/${enc(paper)}`, { token: web1, json: { course: 'course:c1' } });
+      assert.equal(filed.status, 200);
+      assert.equal(filed.body.course, 'course:c1');
+      assert.equal((await call('GET', '/papers', { token: device })).body.find((p: { id: string }) => p.id === paper).course, 'course:c1');
+      // Deleting the course leaves the paper, no longer filed.
+      await db.query('DELETE course:c1');
+      assert.equal((await call('GET', '/papers', { token: device })).body.find((p: { id: string }) => p.id === paper).course, null);
+      await db.query(`CREATE course:c1 CONTENT { owner: user:u1, title: 'Linear Algebra' };`);
+      assert.equal((await call('PATCH', `/papers/${enc(paper)}`, { token: web1, json: { course: 'course:c1' } })).body.course, 'course:c1');
+      assert.equal((await call('PATCH', `/papers/${enc(paper)}`, { token: web1, json: { course: null } })).body.course, null);
       assert.equal((await call('GET', `/papers/${enc(paper)}/head`, { token: device })).status, 404);
     });
 

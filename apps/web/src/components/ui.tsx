@@ -11,7 +11,7 @@ type ButtonProps = JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 const VARIANTS = {
-  solid: 'bg-accent text-on-accent hover:bg-accent-hover',
+  solid: 'bg-solid text-on-solid hover:bg-solid-hover',
   soft: 'bg-soft text-fg hover:bg-hover',
   ghost: 'text-fg hover:bg-soft',
   danger: 'bg-danger text-on-accent hover:opacity-90',
@@ -23,7 +23,7 @@ const SIZES = {
   lg: 'h-12 px-6 text-base gap-2.5',
 } as const;
 
-/** Oyl's button: a 10px rounded control. For buttons and for links that act as buttons. */
+/** Oyl's button: a 10px rounded control, ink for the main action. For buttons and for links that act as buttons. */
 export const buttonClass = (variant: keyof typeof VARIANTS = 'solid', size: keyof typeof SIZES = 'md') =>
   `inline-flex items-center justify-center whitespace-nowrap rounded-lg font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none ${VARIANTS[variant]} ${SIZES[size]}`;
 
@@ -52,7 +52,7 @@ export function IconButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & 
 export function Card(props: { children: JSX.Element; class?: string; as?: 'section' | 'div' } & JSX.HTMLAttributes<HTMLElement>) {
   const [local, rest] = splitProps(props, ['children', 'class', 'as']);
   return (
-    <section class={`rounded-2xl border border-line bg-surface shadow-card ${local.class ?? ''}`} {...rest}>
+    <section class={`rounded-[10px] border border-[var(--card-edge)] bg-card ${local.class ?? ''}`} {...rest}>
       {local.children}
     </section>
   );

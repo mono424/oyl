@@ -10,6 +10,8 @@ import { renderMarkdown } from '../lib/markdown';
 import { modeLabel } from '../lib/modes';
 import { firstRow, qCall, qMaterial, qTurnSources, qTurns, useCourse } from '../lib/query';
 import { buttonClass, Dot, formatDate, Loader, PageLoader } from '../components/ui';
+import { CourseCrumb } from '../components/CourseCrumb';
+import { HeaderTitle } from '../components/HeaderSlot';
 
 /**
  * A past study session (/calls/:callKey): one ChatGPT saved through the MCP
@@ -50,12 +52,21 @@ export default function SessionPage() {
   return (
     <Show when={record.data()} fallback={record.isLoading() ? <PageLoader /> : <div class="p-10 text-muted">Session not found.</div>}>
       {(call) => (
-        <div class="mx-auto w-full min-w-0 max-w-3xl px-4 pb-10 pt-4 sm:px-8 sm:pb-14 sm:pt-5">
-          {/* On larger screens the sidebar leads back. */}
-          <A href="/calls" class={`${buttonClass('ghost', 'sm')} -ml-3 mb-2 text-muted md:hidden`}>
+        <div class="mx-auto w-full min-w-0 max-w-3xl px-4 pb-10 pt-4 sm:px-8 sm:pb-14 sm:pt-8">
+          <HeaderTitle>
+            <div class="flex min-w-0 items-center gap-2">
+              <CourseCrumb courseKey={courseKey()} tab="sessions" />
+              <span class="text-faint">/</span>
+              <A href={`/courses/${courseKey()}?tab=sessions`} class="shrink-0 text-[16px] text-muted transition-colors hover:text-fg">
+                Sessions
+              </A>
+            </div>
+          </HeaderTitle>
+          {/* On phones the bar has no room for the way back. */}
+          <A href={`/courses/${courseKey()}?tab=sessions`} class={`${buttonClass('ghost', 'sm')} -ml-3 mb-2 text-muted sm:hidden`}>
             <ArrowLeft size={16} stroke-width={1.75} class="shrink-0" /> Sessions
           </A>
-          <h1 class="break-words font-display text-[28px] font-normal leading-tight tracking-[-0.01em] sm:text-[32px]">
+          <h1 class="break-words text-[28px] font-medium leading-tight tracking-[-0.022em] sm:text-[32px]">
             {modeLabel(call().mode)}
             <Show when={topic()}>: {topic()}</Show>
           </h1>

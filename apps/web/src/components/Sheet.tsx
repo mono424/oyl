@@ -102,7 +102,7 @@ export function Sheet(props: {
             <span class="hidden shrink-0 sm:block">{props.icon}</span>
           </Show>
           <div class="min-w-0 flex-1">
-            <h2 id={titleId} class="font-display text-[19px] font-normal leading-tight tracking-[-0.01em] sm:text-[24px]">
+            <h2 id={titleId} class="text-[19px] font-medium leading-tight tracking-[-0.02em] sm:text-[22px]">
               {props.title}
             </h2>
             <Show when={props.subtitle}>
