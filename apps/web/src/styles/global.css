@@ -475,16 +475,6 @@ input, textarea { caret-color: var(--accent); }
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 .doc-page:hover { transform: translateY(-2px); }
-/* The course overview's big pages (CourseTimeline.tsx), three to a row on wide screens. */
-@media (min-width: 1024px) {
-  .doc-page-lg { padding: 30px 30px 0; }
-  .doc-page-lg .doc-icon svg { width: 24px; height: 24px; }
-  .doc-page-lg .doc-title { margin-top: 18px; font-size: 20px; }
-  .doc-page-lg .doc-meta { margin-top: 9px; font-size: 13px; }
-  .doc-page-lg .doc-rule { margin-top: 20px; }
-  .doc-page-lg .doc-fade { margin-top: 20px; font-size: 13px; }
-  .doc-page-lg .doc-fade h4, .doc-page-lg .doc-fade h5 { font-size: 13px; margin-bottom: 0.45rem; }
-}
 /* A week of the course overview: lectures as rows of pages on one band. */
 .week-band { margin-inline: -1rem; padding: 1.5rem 1rem 0.25rem; background: var(--band); }
 @media (min-width: 640px) { .week-band { margin-inline: -2rem; padding: 2rem 2rem 0.5rem; border-radius: 22px; } }

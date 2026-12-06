@@ -64,7 +64,7 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
                 ? 'Not started'
                 : `Reached ${m.learned_through + 1} of ${m.chunk_count} sections`
               : null;
-      const card = { ...materialCard(m, `Lecture · ${formatDate(m.created_at)}`), large: true, frame: kindColor(m.kind) };
+      const card = { ...materialCard(m, `Lecture · ${formatDate(m.created_at)}`), frame: kindColor(m.kind) };
       lectures.set(String(m.id), {
         card,
         title: m.title,
@@ -76,12 +76,12 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
     const loose: CardItem[] = [];
     for (const d of allDocs.data() ?? []) {
       if (d.deleted_at || String(d.course ?? '') !== props.courseId) continue;
-      const card = { ...documentCard(d, `${documentLook(d).label} · ${formatDate(d.updated_at)}`), at: time(d.created_at), large: true };
+      const card = { ...documentCard(d, `${documentLook(d).label} · ${formatDate(d.updated_at)}`), at: time(d.created_at) };
       const home = d.source ? lectures.get(String(d.source)) : undefined;
       (home ? home.related : loose).push(card);
     }
     for (const c of calls.data() ?? []) {
-      const card = { ...callCard(c, 'Whole course', `Session · ${formatDate(c.started_at)}`), large: true };
+      const card = { ...callCard(c, 'Whole course', `Session · ${formatDate(c.started_at)}`) };
       const home = c.material ? lectures.get(String(c.material.id)) : undefined;
       (home ? home.related : loose).push(card);
     }
@@ -94,7 +94,6 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
         title: s.title,
         meta: `Site · ${formatDate(s.created_at)}`,
         blocks: [{ kind: 'p', text: s.status === 'ready' ? `${s.file_count} ${s.file_count === 1 ? 'file' : 'files'} · ${sizeLabel(s.size)}` : 'Uploading' }],
-        large: true,
       });
     }
 
@@ -164,7 +163,7 @@ function Row(props: { title: string; line?: string; items: CardItem[]; quiet?: b
           <span class="text-[13px] text-faint">{props.line}</span>
         </Show>
       </div>
-      <div class="grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3 lg:gap-[30px]">
+      <div class="grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-4 lg:gap-[22px]">
         <For each={props.items}>{(item) => <ItemCard item={item} />}</For>
       </div>
     </div>

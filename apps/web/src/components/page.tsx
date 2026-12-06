@@ -94,8 +94,6 @@ export type DocCardProps = {
   /** More than one: sheets stack behind the card, the count in a badge. */
   count?: number | null;
   countLabel?: string;
-  /** The big page of the course overview (CourseTimeline.tsx): larger type on wide screens. */
-  large?: boolean;
   /** A color the page's edge takes on, to mark the lecture a row is about. */
   frame?: string;
 };
@@ -111,7 +109,7 @@ export function DocCard(props: DocCardProps) {
       </Show>
       <A
         href={props.href}
-        class={`doc-page z-[1] block px-5 pt-5 ${props.large ? 'doc-page-lg' : ''}`}
+        class="doc-page z-[1] block px-5 pt-5"
         style={props.frame ? { 'outline-color': `color-mix(in srgb, ${props.frame} 40%, var(--sheet-edge))` } : undefined}
       >
         <span class="doc-icon flex text-accent">{props.icon}</span>
