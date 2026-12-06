@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from 'solid-js';
 import { useDb, useQuery } from '@spooky-sync/client-solid';
-import { Globe } from 'lucide-solid';
+import { Globe, PanelLeftClose, PanelLeftOpen } from 'lucide-solid';
 import type { schema } from '../schema.gen';
 import { useAuth } from '../lib/auth';
 import { idKey, idString } from '../lib/ids';
@@ -8,6 +8,7 @@ import { qCourseCalls, qDocuments, qMaterials, qSiteList } from '../lib/query';
 import { formatDate } from './ui';
 import { type CardItem, callCard, documentCard, materialCard } from './cards';
 import { ItemCard } from './CardBand';
+import { createFold } from './page';
 import { documentLook } from './DocumentList';
 
 /*
@@ -182,12 +183,28 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
     onCleanup(() => io.disconnect());
   });
   const active = () => current() ?? weeks()[0]?.start;
+  // The rail folds away (remembered on this device); the pages then take its room, four to a row.
+  const [railOpen, toggleRail] = createFold('course-rail');
 
   return (
     <Show when={weeks().length > 0} fallback={<Show when={settled()}>{props.empty}</Show>}>
-      <div class="mt-10 lg:grid lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-10">
-        <nav aria-label="Weeks and lectures" class="max-lg:hidden">
-          <ul class="sticky top-4 max-h-[calc(100vh-8rem)] overflow-y-auto pb-4 [scrollbar-width:none]">
+      <div class="mt-10 mb-4 max-lg:hidden">
+        <button
+          type="button"
+          class="-ml-2.5 inline-flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13.5px] text-muted transition-colors hover:bg-soft hover:text-fg"
+          aria-expanded={railOpen()}
+          aria-controls="course-rail"
+          onClick={toggleRail}
+        >
+          <Show when={railOpen()} fallback={<PanelLeftOpen size={16} stroke-width={1.75} aria-hidden="true" />}>
+            <PanelLeftClose size={16} stroke-width={1.75} aria-hidden="true" />
+          </Show>
+          {railOpen() ? 'Hide weeks' : 'Show weeks'}
+        </button>
+      </div>
+      <div class="course-timeline max-lg:mt-10" data-rail={railOpen() ? 'open' : 'closed'}>
+        <nav id="course-rail" aria-label="Weeks and lectures" class="course-rail max-lg:hidden" inert={!railOpen()}>
+          <ul class="sticky top-4 max-h-[calc(100vh-8rem)] w-[190px] overflow-y-auto pb-4 [scrollbar-width:none]">
             <For each={weeks()}>
               {(w) => (
                 <li class="mb-1">
@@ -233,7 +250,7 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
                 </h2>
                 <div class="week-band">
                   <For each={w.lectures}>
-                    {(l) => <Row ref={anchor(l.key)} title={l.title} line={l.line} items={[l.card, ...l.related]} />}
+                    {(l) => <Row ref={anchor(l.key)} title={l.title} line={l.line} items={[l.card, ...l.related]} wide={!railOpen()} />}
                   </For>
                   <Show when={w.quiet.length > 0}>
                     <Row
@@ -241,10 +258,11 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
                       line="Not studied or written about yet"
                       items={w.quiet.map((l) => l.card)}
                       quiet={w.lectures.length > 0}
+                      wide={!railOpen()}
                     />
                   </Show>
                   <Show when={w.loose.length > 0}>
-                    <Row title="Also this week" items={w.loose} quiet />
+                    <Row title="Also this week" items={w.loose} quiet wide={!railOpen()} />
                   </Show>
                 </div>
               </section>
@@ -257,7 +275,7 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
 }
 
 /** One lecture's row of pages under a thin heading; rows after the first get a hairline. */
-function Row(props: { ref?: (el: HTMLElement) => void; title: string; line?: string; items: CardItem[]; quiet?: boolean }) {
+function Row(props: { ref?: (el: HTMLElement) => void; title: string; line?: string; items: CardItem[]; quiet?: boolean; wide?: boolean }) {
   return (
     <div ref={props.ref} class="scroll-mt-6 pb-7 [&+div]:border-t [&+div]:border-line [&+div]:pt-6 sm:pb-8">
       <div class="mb-4 flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 sm:mb-5">
@@ -266,7 +284,7 @@ function Row(props: { ref?: (el: HTMLElement) => void; title: string; line?: str
           <span class="text-[13px] text-faint">{props.line}</span>
         </Show>
       </div>
-      <div class="grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3 lg:gap-[22px]">
+      <div class={`grid grid-cols-2 gap-4 sm:gap-5 lg:gap-[22px] ${props.wide ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <For each={props.items}>{(item) => <ItemCard item={item} />}</For>
       </div>
     </div>

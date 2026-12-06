@@ -472,6 +472,23 @@ input, textarea { caret-color: var(--accent); }
 .week-band { margin-inline: -1rem; padding: 1.5rem 1rem 0.25rem; background: var(--band); }
 @media (min-width: 640px) { .week-band { margin-inline: -2rem; padding: 2rem 2rem 0.5rem; border-radius: 22px; } }
 @media (min-width: 1024px) { .week-band { margin-inline: 0 -2rem; } }
+/* The course overview's rail of weeks folds away to the left; the pages widen into its room. */
+@media (min-width: 1024px) {
+  .course-timeline {
+    display: grid;
+    grid-template-columns: 190px minmax(0, 1fr);
+    column-gap: 2.5rem;
+    transition: grid-template-columns 0.36s cubic-bezier(0.2, 0.9, 0.3, 1), column-gap 0.36s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .course-timeline[data-rail='closed'] { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
+  .course-rail { min-width: 0; transition: opacity 0.24s ease, transform 0.36s cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .course-timeline[data-rail='closed'] .course-rail { opacity: 0; transform: translateX(-16px); pointer-events: none; }
+  /* The rail's list keeps its width while the column closes, so it slides out instead of wrapping. */
+  .course-timeline[data-rail='closed'] .course-rail > ul { overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .course-timeline, .course-rail { transition: none; }
+}
 /* Sheets behind a card that holds more than one page. */
 .doc-sheet { position: absolute; inset: 0; border-radius: 6px; background: var(--sheet); box-shadow: var(--shadow-sheet); filter: brightness(0.96); }
 .doc-sheet.one { transform: translate(-6px, 5px) rotate(-2.2deg); }
