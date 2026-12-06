@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,7 +83,7 @@ func (a *ClaudeAgent) run(ctx context.Context, prompt string, web bool, files []
 	default:
 		args = append(args, "--tools", "")
 	}
-	dir, err := os.MkdirTemp("", "proposal-claude-")
+	dir, err := mkdirTemp("proposal-claude-")
 	if err != nil {
 		return "", err
 	}
@@ -179,7 +180,7 @@ func (a *CodexAgent) AskFiles(ctx context.Context, prompt string, files []string
 }
 
 func (a *CodexAgent) run(ctx context.Context, prompt string, web bool, files []string) (string, error) {
-	dir, err := os.MkdirTemp("", "proposal-codex-")
+	dir, err := mkdirTemp("proposal-codex-")
 	if err != nil {
 		return "", err
 	}
@@ -225,6 +226,213 @@ func (a *CodexAgent) run(ctx context.Context, prompt string, web bool, files []s
 		return "", fmt.Errorf("codex %s: no final message: %s", a.model, tail(logs.String(), 800))
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// AntigravityAgent calls the native `agy` / `antigravity` CLI in headless stream-json mode
+// (used for Neon / gemini-4-neon).
+type AntigravityAgent struct {
+	key, display, bin, model, effort string
+	system                           string
+	limits                           *limitTracker
+}
+
+func (a *AntigravityAgent) Provider() provider { return providerGoogle }
+func (a *AntigravityAgent) Name() string       { return a.key }
+func (a *AntigravityAgent) Label() string      { return fmt.Sprintf("%s (%s)", a.display, a.model) }
+
+func (a *AntigravityAgent) Ask(ctx context.Context, prompt string, web bool) (string, error) {
+	return a.run(ctx, prompt, web, nil)
+}
+
+func (a *AntigravityAgent) AskFiles(ctx context.Context, prompt string, files []string) (string, error) {
+	return a.run(ctx, prompt, false, files)
+}
+
+func (a *AntigravityAgent) run(ctx context.Context, prompt string, _ bool, files []string) (string, error) {
+	dir, err := mkdirTemp("proposal-agy-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+
+	var listed []string
+	for i, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return "", err
+		}
+		local := filepath.Join(dir, fmt.Sprintf("file-%d%s", i+1, filepath.Ext(f)))
+		if err := os.WriteFile(local, b, 0o644); err != nil {
+			return "", err
+		}
+		listed = append(listed, local)
+	}
+	if len(listed) > 0 {
+		prompt += "\n\nATTACHED FILES, in order. Open each one and look at it before you answer:\n" + strings.Join(listed, "\n") + "\n"
+	}
+
+	args := []string{
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+		"--disable-slash-commands",
+	}
+	if a.model != "" {
+		args = append(args, "--model", a.model)
+	}
+	if a.effort != "" && !strings.Contains(strings.ToLower(a.model), "orchestrator") {
+		args = append(args, "--effort", a.effort)
+	}
+
+	fullPrompt := formatSystemPrompt(a.system, a.display) + "\n\n" + prompt
+	msg, err := json.Marshal(map[string]any{
+		"event":   "user",
+		"message": map[string]any{"content": fullPrompt},
+	})
+	if err != nil {
+		return "", err
+	}
+	msg = append(msg, '\n')
+
+	cmd := exec.CommandContext(ctx, a.bin, args...)
+	cmd.Dir = dir
+	cmd.Env = cleanAntigravityEnv(os.Environ())
+	cmd.Stdin = bytes.NewReader(msg)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	runErr := cmd.Run()
+	text, errMsg, failed := parseAntigravityStream(stdout.Bytes())
+	out := strings.TrimSpace(text)
+	if runErr != nil || failed || out == "" {
+		detail := strings.TrimSpace(strings.Join([]string{errMsg, stderr.String()}, " "))
+		if detail == "" {
+			detail = tail(stdout.String(), 800)
+		}
+		if le := asLimitError(providerGoogle, detail, time.Now()); le != nil {
+			return "", le
+		}
+		return "", fmt.Errorf("antigravity %s: %v: %s", a.model, runErr, tail(detail, 800))
+	}
+	return out, nil
+}
+
+// cleanAntigravityEnv strips enclosing SSH/harness variables that make the
+// Antigravity CLI skip the local OS Keychain and fail headless auth.
+func cleanAntigravityEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "AGY_ACP_FORCE_FILE_STORAGE", "ANTIGRAVITY_SOURCE_METADATA":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// parseAntigravityStream reads NDJSON events from `agy --output-format stream-json`.
+func parseAntigravityStream(stream []byte) (text string, errMsg string, failed bool) {
+	var deltas strings.Builder
+	for _, line := range bytes.Split(stream, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var ev struct {
+			Event      string `json:"event"`
+			StepUpdate *struct {
+				StepType  string `json:"step_type"`
+				TextDelta string `json:"text_delta"`
+			} `json:"step_update"`
+			Result *struct {
+				Status   string `json:"status"`
+				Response string `json:"response"`
+				Error    string `json:"error"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(line, &ev) != nil {
+			continue
+		}
+		switch ev.Event {
+		case "step_update":
+			if ev.StepUpdate != nil && ev.StepUpdate.StepType == "agent_response" && ev.StepUpdate.TextDelta != "" {
+				deltas.WriteString(ev.StepUpdate.TextDelta)
+			}
+		case "result":
+			if ev.Result != nil {
+				if ev.Result.Response != "" {
+					text = ev.Result.Response
+				}
+				if ev.Result.Status != "" && ev.Result.Status != "SUCCESS" {
+					failed = true
+					errMsg = ev.Result.Error
+					if errMsg == "" {
+						errMsg = "status " + ev.Result.Status
+					}
+				}
+			}
+		}
+	}
+	if text == "" {
+		text = deltas.String()
+	}
+	return text, errMsg, failed
+}
+
+// findAntigravity looks on PATH for agy/antigravity, then ~/.local/bin/agy, then T3 Code's managed tool directory.
+func findAntigravity() string {
+	for _, name := range []string{"agy", "antigravity"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	home, _ := os.UserHomeDir()
+	if home != "" {
+		if p := filepath.Join(home, ".local", "bin", "agy"); isExecutable(p) {
+			return p
+		}
+		if p := findManagedAntigravity(filepath.Join(home, ".t3", "tools", "antigravity-acp")); p != "" {
+			return p
+		}
+	}
+	return "agy"
+}
+
+// findManagedAntigravity finds T3 Code's managed antigravity binary under ~/.t3/tools/antigravity-acp/<os-arch>/.
+func findManagedAntigravity(root string) string {
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	pdir := filepath.Join(root, platform)
+	if b, err := os.ReadFile(filepath.Join(pdir, "active.json")); err == nil {
+		var active struct {
+			ReleaseID string `json:"releaseId"`
+		}
+		if json.Unmarshal(b, &active) == nil && active.ReleaseID != "" && !strings.ContainsAny(active.ReleaseID, `/\`) {
+			if p := filepath.Join(pdir, "versions", active.ReleaseID, "antigravity"); isExecutable(p) {
+				return p
+			}
+		}
+	}
+	matches, _ := filepath.Glob(filepath.Join(pdir, "versions", "*", "antigravity"))
+	for _, m := range matches {
+		if isExecutable(m) {
+			return m
+		}
+	}
+	return ""
+}
+
+// findClaude prefers Claude Code's native install (~/.local/bin/claude) over
+// PATH so an older package-manager binary earlier on PATH cannot shadow it.
+func findClaude() string {
+	if home, err := os.UserHomeDir(); err == nil {
+		if p := filepath.Join(home, ".local", "bin", "claude"); isExecutable(p) {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("claude"); err == nil {
+		return p
+	}
+	return "claude"
 }
 
 // findCodex looks on PATH first, then in T3 Code's managed tool directory.
@@ -310,6 +518,9 @@ func (r *Run) askFiles(ctx context.Context, a Agent, task, prompt string, files 
 }
 
 func (r *Run) call(ctx context.Context, a Agent, task, prompt string, do func(context.Context) (string, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	n := r.nextCall()
 	base := filepath.Join(r.out, "log", fmt.Sprintf("%03d-%s-%s", n, task, a.Name()))
 	_ = os.WriteFile(base+".prompt.md", []byte(prompt), 0o644)
@@ -333,6 +544,7 @@ func (r *Run) call(ctx context.Context, a Agent, task, prompt string, do func(co
 			continue
 		}
 		if err == nil {
+			r.recordCall(true)
 			r.logf("    %s %s done in %s", a.Name(), task, time.Since(start).Round(time.Second))
 			_ = os.WriteFile(base+".response.md", []byte(out), 0o644)
 			return out, nil
@@ -343,8 +555,52 @@ func (r *Run) call(ctx context.Context, a Agent, task, prompt string, do func(co
 		}
 		r.logf("    %s %s attempt %d failed: %v", a.Name(), task, attempt, firstLine(err.Error()))
 	}
+	r.recordCall(false)
 	_ = os.WriteFile(base+".error.txt", []byte(lastErr.Error()), 0o644)
 	return "", lastErr
+}
+
+func (r *Run) recordCall(ok bool) {
+	r.mu.Lock()
+	if ok {
+		r.callSuccesses++
+	} else {
+		r.callFailures++
+	}
+	r.mu.Unlock()
+}
+
+func (r *Run) callCounts() (ok, failed int) {
+	r.mu.Lock()
+	ok, failed = r.callSuccesses, r.callFailures
+	r.mu.Unlock()
+	return ok, failed
+}
+
+// ensureTempDir switches TMPDIR to /tmp if the inherited temp directory does
+// not exist, so both this process and child CLIs get a usable temp path.
+func ensureTempDir() {
+	dir := os.TempDir()
+	if dir == "/tmp" {
+		return
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		_ = os.Setenv("TMPDIR", "/tmp")
+	}
+}
+
+// mkdirTemp creates a temp directory, falling back to /tmp if TMPDIR disappeared
+// mid-run (for example when a parent launcher cleaned up its own temp folder).
+func mkdirTemp(pattern string) (string, error) {
+	dir, err := os.MkdirTemp("", pattern)
+	if err == nil {
+		return dir, nil
+	}
+	if !os.IsNotExist(err) || os.TempDir() == "/tmp" {
+		return "", err
+	}
+	_ = os.Setenv("TMPDIR", "/tmp")
+	return os.MkdirTemp("/tmp", pattern)
 }
 
 func firstLine(s string) string {

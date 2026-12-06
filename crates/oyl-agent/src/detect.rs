@@ -91,6 +91,8 @@ pub struct Detection {
     pub codex: Option<FoundTool>,
     /// `uv`, which runs Sorcar's Python environment.
     pub uv: Option<FoundTool>,
+    /// The `agy` / `antigravity` CLI (Google Antigravity).
+    pub antigravity: Option<FoundTool>,
     /// Names of the provider API keys set in the environment (never values).
     pub api_keys: Vec<String>,
     /// The `PATH` handed to child processes, most specific first.
@@ -150,6 +152,13 @@ pub(crate) fn is_scrubbed(name: &OsStr) -> bool {
         || name.starts_with("CLAUDE_AGENT_SDK")
         || name.starts_with("CLAUDE_PREVIEW_")
         || (name.starts_with("CLAUDE_CODE_") && !KEPT_CLAUDE_CODE_VARS.contains(&name))
+        // Enclosing Antigravity / T3 harness variables that would force file-based
+        // auth instead of the user's local Keychain session.
+        || name == "AGY_ACP_FORCE_FILE_STORAGE"
+        || name == "ANTIGRAVITY_SOURCE_METADATA"
+        || name == "SSH_CONNECTION"
+        || name == "SSH_CLIENT"
+        || name == "SSH_TTY"
 }
 
 /// Detection that can be refreshed while harnesses keep a handle on it.
@@ -228,7 +237,7 @@ impl Probe {
     }
 }
 
-const TOOLS: [&str; 3] = ["claude", "codex", "uv"];
+const TOOLS: [&str; 4] = ["claude", "codex", "uv", "agy"];
 
 pub(crate) fn detect_with(probe: &Probe) -> Detection {
     let path_dirs: Vec<PathBuf> = probe
@@ -238,7 +247,7 @@ pub(crate) fn detect_with(probe: &Probe) -> Detection {
         .unwrap_or_default();
     let known = known_locations(probe.home.as_deref(), &probe.data_dir);
 
-    let mut found: [Option<(PathBuf, FoundVia)>; 3] = Default::default();
+    let mut found: [Option<(PathBuf, FoundVia)>; 4] = Default::default();
     for (slot, name) in found.iter_mut().zip(TOOLS) {
         *slot = find_in(name, &path_dirs)
             .map(|path| (path, FoundVia::Path))
@@ -293,6 +302,7 @@ pub(crate) fn detect_with(probe: &Probe) -> Detection {
         claude: tools.next().flatten(),
         codex: tools.next().flatten(),
         uv: tools.next().flatten(),
+        antigravity: tools.next().flatten(),
         api_keys: probe.api_keys.clone(),
         search_path,
     }
@@ -366,19 +376,56 @@ pub(crate) fn find_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 }
 
 fn find_known(name: &str, known: &[PathBuf], home: Option<&Path>) -> Option<PathBuf> {
-    find_in(name, known).or_else(|| {
-        if name != "codex" {
-            return None;
+    find_in(name, known).or_else(|| match name {
+        "codex" => {
+            // The Codex desktop app bundles the CLI.
+            let mut bundles = vec![PathBuf::from(
+                "/Applications/Codex.app/Contents/Resources/codex",
+            )];
+            if let Some(home) = home {
+                bundles.push(home.join("Applications/Codex.app/Contents/Resources/codex"));
+            }
+            bundles.into_iter().find(|path| is_executable(path))
         }
-        // The Codex desktop app bundles the CLI.
-        let mut bundles = vec![PathBuf::from(
-            "/Applications/Codex.app/Contents/Resources/codex",
-        )];
-        if let Some(home) = home {
-            bundles.push(home.join("Applications/Codex.app/Contents/Resources/codex"));
-        }
-        bundles.into_iter().find(|path| is_executable(path))
+        "agy" => find_in("antigravity", known)
+            .or_else(|| home.and_then(|home| find_t3_antigravity(home))),
+        _ => None,
     })
+}
+
+/// T3 Code's managed Antigravity CLI under `~/.t3/tools/antigravity-acp/<os-arch>/`.
+fn find_t3_antigravity(home: &Path) -> Option<PathBuf> {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    };
+    let pdir = home
+        .join(".t3/tools/antigravity-acp")
+        .join(format!("{os}-{arch}"));
+    if let Ok(bytes) = std::fs::read(pdir.join("active.json"))
+        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(release) = val.get("releaseId").and_then(serde_json::Value::as_str)
+        && !release.is_empty()
+        && !release.contains('/')
+        && !release.contains('\\')
+    {
+        let bin = pdir.join("versions").join(release).join("antigravity");
+        if is_executable(&bin) {
+            return Some(bin);
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(pdir.join("versions")) else {
+        return None;
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("antigravity"))
+        .find(|path| is_executable(path))
 }
 
 pub(crate) fn is_executable(path: &Path) -> bool {
@@ -656,5 +703,35 @@ mod tests {
             via: FoundVia::Path,
         };
         assert_eq!(tool.describe("claude"), "claude 2.1.321 at ~/.local/bin");
+    }
+
+    #[test]
+    fn antigravity_is_found_on_path_or_in_t3_tools() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = temp.path().join("home");
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            "x86_64" => "x64",
+            other => other,
+        };
+        let os = match std::env::consts::OS {
+            "macos" => "darwin",
+            other => other,
+        };
+        let pdir = home
+            .join(".t3/tools/antigravity-acp")
+            .join(format!("{os}-{arch}"));
+        let bin = fake_tool(&pdir.join("versions/rel123"), "antigravity", "1.5.13");
+        std::fs::write(pdir.join("active.json"), r#"{"releaseId":"rel123"}"#).expect("active.json");
+        let detection = detect_with(&probe(
+            "/usr/bin:/bin:/a:/b:/c:/d",
+            &home,
+            &temp.path().join("data"),
+            None,
+        ));
+        let found = detection.antigravity.expect("antigravity found via t3 tools");
+        assert_eq!(found.path, bin);
+        assert_eq!(found.version.as_deref(), Some("1.5.13"));
+        assert_eq!(found.via, FoundVia::KnownLocation);
     }
 }

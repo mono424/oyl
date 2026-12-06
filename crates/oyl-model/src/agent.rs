@@ -27,6 +27,8 @@ impl HarnessId {
     pub const CLAUDE_CODE: &'static str = "claude-code";
     /// The `codex` CLI driven directly.
     pub const CODEX: &'static str = "codex";
+    /// The `agy` (Antigravity) CLI driven directly.
+    pub const ANTIGRAVITY: &'static str = "antigravity";
 
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
@@ -42,6 +44,10 @@ impl HarnessId {
 
     pub fn codex() -> Self {
         Self::new(Self::CODEX)
+    }
+
+    pub fn antigravity() -> Self {
+        Self::new(Self::ANTIGRAVITY)
     }
 
     pub fn as_str(&self) -> &str {

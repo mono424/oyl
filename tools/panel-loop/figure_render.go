@@ -201,7 +201,7 @@ func (r *Run) renderTikz(ctx context.Context, source, dir, name string) (*render
 	defer server.Close()
 	base := "http://" + listener.Addr().String()
 
-	profile, err := os.MkdirTemp("", "proposal-chrome-")
+	profile, err := mkdirTemp("proposal-chrome-")
 	if err != nil {
 		return nil, err
 	}

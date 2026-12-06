@@ -6,17 +6,23 @@ use oyl_model::agent::{FactChecker, Harness, HarnessId, HarnessInfo, Readiness, 
 use parking_lot::RwLock;
 
 use crate::{
+    antigravity::AntigravityHarness,
     claude::ClaudeCodeHarness,
     codex::CodexHarness,
     detect::{Detection, Setup},
-    factcheck::{ClaudeFactChecker, CodexFactChecker},
+    factcheck::{AntigravityFactChecker, ClaudeFactChecker, CodexFactChecker},
     panel::PanelHarness,
-    rewrite::{ClaudeRewriter, CodexRewriter},
+    rewrite::{AntigravityRewriter, ClaudeRewriter, CodexRewriter},
     sorcar::SorcarHarness,
 };
 
 /// Preference order for the default harness.
-const DEFAULT_ORDER: [&str; 3] = [HarnessId::SORCAR, HarnessId::CLAUDE_CODE, HarnessId::CODEX];
+const DEFAULT_ORDER: [&str; 4] = [
+    HarnessId::SORCAR,
+    HarnessId::CLAUDE_CODE,
+    HarnessId::CODEX,
+    HarnessId::ANTIGRAVITY,
+];
 
 /// Holds the harnesses. Adding one is a single [`Registry::register`] call.
 pub struct Registry {
@@ -42,6 +48,7 @@ impl Registry {
         registry.register(Arc::new(SorcarHarness::new(Arc::clone(&setup))));
         registry.register(Arc::new(ClaudeCodeHarness::new(Arc::clone(&setup))));
         registry.register(Arc::new(CodexHarness::new(Arc::clone(&setup))));
+        registry.register(Arc::new(AntigravityHarness::new(Arc::clone(&setup))));
         registry.register(Arc::new(PanelHarness::new(setup)));
         registry
     }
@@ -129,13 +136,15 @@ impl Registry {
     }
 
     /// What polishes a selection (⌘B): Claude Code when it is installed,
-    /// else Codex, else nothing ([`Registry::rewriter_status`] says why).
+    /// else Codex, else Antigravity, else nothing ([`Registry::rewriter_status`] says why).
     pub fn rewriter(&self) -> Option<Arc<dyn Rewriter>> {
         let detection = self.setup.detection();
         if detection.claude.is_some() {
             Some(Arc::new(ClaudeRewriter::new(Arc::clone(&self.setup))))
         } else if detection.codex.is_some() {
             Some(Arc::new(CodexRewriter::new(Arc::clone(&self.setup))))
+        } else if detection.antigravity.is_some() {
+            Some(Arc::new(AntigravityRewriter::new(Arc::clone(&self.setup))))
         } else {
             None
         }
@@ -145,18 +154,20 @@ impl Registry {
     pub fn rewriter_status(&self) -> String {
         match self.rewriter() {
             Some(rewriter) => format!("Polishes text with {}", rewriter.name()),
-            None => "Install Claude Code or Codex to polish text with ⌘B".into(),
+            None => "Install Claude Code, Codex or Antigravity to polish text with ⌘B".into(),
         }
     }
 
     /// What fact-checks a selection (⇧⌘B): Claude Code with web search when
-    /// it is installed, else Codex, else nothing.
+    /// it is installed, else Codex, else Antigravity, else nothing.
     pub fn fact_checker(&self) -> Option<Arc<dyn FactChecker>> {
         let detection = self.setup.detection();
         if detection.claude.is_some() {
             Some(Arc::new(ClaudeFactChecker::new(Arc::clone(&self.setup))))
         } else if detection.codex.is_some() {
             Some(Arc::new(CodexFactChecker::new(Arc::clone(&self.setup))))
+        } else if detection.antigravity.is_some() {
+            Some(Arc::new(AntigravityFactChecker::new(Arc::clone(&self.setup))))
         } else {
             None
         }
@@ -166,7 +177,7 @@ impl Registry {
     pub fn fact_checker_status(&self) -> String {
         match self.fact_checker() {
             Some(checker) => format!("Checks facts with {}", checker.name()),
-            None => "Install Claude Code or Codex to fact-check text with ⇧⌘B".into(),
+            None => "Install Claude Code, Codex or Antigravity to fact-check text with ⇧⌘B".into(),
         }
     }
 }
@@ -199,8 +210,12 @@ mod tests {
     fn builtins_in_picker_order() {
         let (_temp, registry) = registry(Detection::default());
         let ids: Vec<String> = registry.infos().into_iter().map(|info| info.id.0).collect();
-        assert_eq!(ids, vec!["sorcar", "claude-code", "codex", "panel"]);
+        assert_eq!(
+            ids,
+            vec!["sorcar", "claude-code", "codex", "antigravity", "panel"]
+        );
         assert!(registry.get(&HarnessId::codex()).is_some());
+        assert!(registry.get(&HarnessId::antigravity()).is_some());
         assert!(registry.get(&HarnessId::new("nope")).is_none());
     }
 
@@ -231,7 +246,7 @@ mod tests {
         };
         registry.register(Arc::new(ScriptedHarness::new(unavailable, Vec::new())));
         assert_eq!(registry.default_id(), HarnessId::claude_code());
-        assert_eq!(registry.harnesses().len(), 4, "replaced in place");
+        assert_eq!(registry.harnesses().len(), 5, "replaced in place");
         assert_eq!(registry.infos()[0].id, HarnessId::sorcar());
     }
 
@@ -239,7 +254,7 @@ mod tests {
     fn register_adds_a_new_harness() {
         let (_t, registry) = registry(Detection::default());
         registry.register(Arc::new(ScriptedHarness::demo(Duration::ZERO)));
-        assert_eq!(registry.harnesses().len(), 5);
+        assert_eq!(registry.harnesses().len(), 6);
         // Nothing built in can run, the scripted one can.
         assert_eq!(registry.default_id(), HarnessId::new("scripted"));
     }
@@ -272,12 +287,24 @@ mod tests {
             codex.fact_checker().map(|c| c.name()).as_deref(),
             Some("Codex (web search)")
         );
+        let (_t, agy) = registry(Detection {
+            antigravity: tool("/x/agy"),
+            ..Detection::default()
+        });
+        assert_eq!(
+            agy.rewriter().map(|r| r.name()).as_deref(),
+            Some("Antigravity")
+        );
+        assert_eq!(
+            agy.fact_checker().map(|c| c.name()).as_deref(),
+            Some("Antigravity (web search)")
+        );
         let (_t, nothing) = registry(Detection::default());
         assert!(nothing.rewriter().is_none() && nothing.fact_checker().is_none());
         assert!(
             nothing
                 .rewriter_status()
-                .contains("Install Claude Code or Codex")
+                .contains("Install Claude Code, Codex or Antigravity")
         );
         assert!(nothing.fact_checker_status().contains("⇧⌘B"));
     }
@@ -286,7 +313,7 @@ mod tests {
     fn real_detection_runs() {
         let temp = tempfile::tempdir().expect("tempdir");
         let registry = Registry::detect(temp.path());
-        assert_eq!(registry.infos().len(), 4);
+        assert_eq!(registry.infos().len(), 5);
         assert!(!registry.detection().search_path.is_empty());
         let refreshed = registry.refresh();
         assert_eq!(

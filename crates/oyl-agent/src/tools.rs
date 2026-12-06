@@ -24,43 +24,58 @@ pub(crate) struct ToolView {
 /// and paths inside it are shown relative to it).
 pub(crate) fn describe(name: &str, input: &Value, root: &Path) -> ToolView {
     let key = name.to_ascii_lowercase().replace(['-', ' '], "_");
-    let path = string_field(input, &["file_path", "path", "notebook_path", "filename"]);
+    let path = string_field(
+        input,
+        &[
+            "file_path",
+            "path",
+            "Path",
+            "TargetFile",
+            "AbsolutePath",
+            "notebook_path",
+            "filename",
+        ],
+    );
     let shown = path.map(|p| display_path(p, root));
     let edits_path = || path.map(|p| vec![absolute(p, root)]).unwrap_or_default();
     let mut edits = Vec::new();
     let title = match key.as_str() {
-        "read" | "read_file" | "view" => titled("Read", shown.as_deref()),
-        "edit" | "multiedit" | "multi_edit" | "str_replace" | "str_replace_editor"
+        "read" | "read_file" | "view" | "view_file" => titled("Read", shown.as_deref()),
+        "edit" | "edit_file" | "multiedit" | "multi_edit" | "str_replace"
+        | "str_replace_editor" | "replace_file_content" | "multi_replace_file_content"
         | "notebookedit" | "notebook_edit" => {
             edits = edits_path();
             titled("Edit", shown.as_deref())
         }
-        "write" | "create" | "write_file" => {
+        "write" | "create" | "write_file" | "write_to_file" => {
             edits = edits_path();
             titled("Write", shown.as_deref())
         }
-        "bash" | "shell" | "exec_command" | "command_execution" | "local_shell" => {
-            match command_text(input) {
-                Some(command) => command_title(&command),
-                None => "Run a command".into(),
-            }
-        }
+        "bash" | "shell" | "exec_command" | "command_execution" | "local_shell"
+        | "run_command" => match command_text(input) {
+            Some(command) => command_title(&command),
+            None => "Run a command".into(),
+        },
         "bash_job" => "Check a background job".into(),
         "run_commands_parallel" => "Run commands in parallel".into(),
-        "glob" => titled("Find", string_field(input, &["pattern"])),
-        "grep" => match string_field(input, &["pattern"]) {
+        "glob" | "find_by_name" => titled("Find", string_field(input, &["pattern", "Pattern"])),
+        "grep" | "grep_search" => match string_field(input, &["pattern", "Query", "query"]) {
             Some(pattern) => format!("Search for “{}”", clip(pattern, 60)),
             None => "Search the files".into(),
         },
         "ls" | "list_dir" => titled("List", shown.as_deref().or(Some("the folder"))),
-        "webfetch" | "web_fetch" | "fetch" => match string_field(input, &["url"]) {
-            Some(url) => format!("Fetch {}", host_of(url)),
-            None => "Fetch a web page".into(),
-        },
-        "websearch" | "web_search" => match string_field(input, &["query"]) {
-            Some(query) => format!("Search the web for “{}”", clip(query, 60)),
-            None => "Search the web".into(),
-        },
+        "webfetch" | "web_fetch" | "fetch" | "read_url_content" => {
+            match string_field(input, &["url", "Url"]) {
+                Some(url) => format!("Fetch {}", host_of(url)),
+                None => "Fetch a web page".into(),
+            }
+        }
+        "websearch" | "web_search" | "search_web" => {
+            match string_field(input, &["query", "Query"]) {
+                Some(query) => format!("Search the web for “{}”", clip(query, 60)),
+                None => "Search the web".into(),
+            }
+        }
         "todowrite" | "todo_list" | "update_plan" => "Update the plan".into(),
         "task" | "agent" => match string_field(input, &["description"]) {
             Some(description) => format!("Sub-agent: {}", clip(description, 60)),
@@ -93,7 +108,11 @@ fn string_field<'a>(input: &'a Value, keys: &[&str]) -> Option<&'a str> {
 
 /// The command of a shell tool call, as one string.
 pub(crate) fn command_text(input: &Value) -> Option<String> {
-    match input.get("command").or_else(|| input.get("cmd"))? {
+    match input
+        .get("command")
+        .or_else(|| input.get("cmd"))
+        .or_else(|| input.get("CommandLine"))?
+    {
         Value::String(command) => Some(command.clone()),
         Value::Array(parts) => {
             let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();

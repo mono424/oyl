@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -14,14 +16,18 @@ import (
 // taskAgent answers by task, and records what it was asked.
 type taskAgent struct {
 	FakeAgent
+	mu      sync.Mutex
 	answers map[string]func(prompt string) (string, error)
 	calls   []string
 }
 
 func (a *taskAgent) Ask(_ context.Context, prompt string, _ bool) (string, error) {
 	task := taskRe.FindStringSubmatch(prompt)[1]
+	a.mu.Lock()
 	a.calls = append(a.calls, task)
-	if f := a.answers[task]; f != nil {
+	f := a.answers[task]
+	a.mu.Unlock()
+	if f != nil {
 		return f(prompt)
 	}
 	switch task {
@@ -309,19 +315,19 @@ func TestARejectedRepairStaysOpenAndAResumedRunTriesEverythingNoVersionHas(t *te
 
 func TestATieKeepsWhatTheRefereeUpheld(t *testing.T) {
 	r, _, skeptic, _ := improveRun(t, 1)
-	calls := 0
+	var calls atomic.Int32
 	skeptic.answers["compare-drafts"] = func(prompt string) (string, error) {
-		calls++
+		n := calls.Add(1)
 		// The first judge picks the repair, the second the old text.
 		a := prompt[strings.Index(prompt, "VERSION A:"):strings.Index(prompt, "VERSION B:")]
-		if strings.Contains(a, "repaired") == (calls == 1) {
+		if strings.Contains(a, "repaired") == (n == 1) {
 			return compareAnswer("A")(prompt)
 		}
 		return compareAnswer("B")(prompt)
 	}
 	best := r.improve(context.Background(), startDraft(), time.Now())
-	if calls != 2 || !strings.Contains(best.Body, "repaired") {
-		t.Errorf("%d votes; the repair should stand on a tie: %s", calls, oneLine(best.Body, 100))
+	if calls.Load() != 2 || !strings.Contains(best.Body, "repaired") {
+		t.Errorf("%d votes; the repair should stand on a tie: %s", calls.Load(), oneLine(best.Body, 100))
 	}
 }
 
@@ -351,9 +357,15 @@ func TestJudgesCompareTheVersionCutToTwoPages(t *testing.T) {
 	r, writer, skeptic, referee := improveRun(t, 1)
 	judgeBy("trimmed", skeptic, referee)
 	writer.answers["fit"] = revised(strings.Repeat("word ", 85) + "trimmed")
+	var mu sync.Mutex
 	var compared []string
 	judge := skeptic.answers["compare-drafts"]
-	record := func(p string) (string, error) { compared = append(compared, p); return judge(p) }
+	record := func(p string) (string, error) {
+		mu.Lock()
+		compared = append(compared, p)
+		mu.Unlock()
+		return judge(p)
+	}
 	skeptic.answers["compare-drafts"], referee.answers["compare-drafts"] = record, record
 	r.measure = func(source string) (pageFill, error) {
 		if strings.Contains(source, "repaired") {
@@ -484,14 +496,14 @@ func TestAChangeStandsOnATieAndStopsWhenBothJudgesRejectIt(t *testing.T) {
 		t.Errorf("the request did not reach the writer: %s", oneLine(prompt, 200))
 	}
 
-	calls := 0
+	var calls atomic.Int32
 	skeptic.answers["compare-drafts"] = func(p string) (string, error) {
-		calls++
+		n := calls.Add(1)
 		if !strings.Contains(p, "<request>\nWrite the testing section more simply.\n</request>") {
 			t.Errorf("the request did not reach the judge: %s", oneLine(p, 200))
 		}
 		a := p[strings.Index(p, "VERSION A:"):strings.Index(p, "VERSION B:")]
-		if strings.Contains(a, "repaired") == (calls == 1) {
+		if strings.Contains(a, "repaired") == (n == 1) {
 			return compareAnswer("A")(p)
 		}
 		return compareAnswer("B")(p)
@@ -499,5 +511,152 @@ func TestAChangeStandsOnATieAndStopsWhenBothJudgesRejectIt(t *testing.T) {
 	changed, err := r.applyChange(context.Background(), startDraft())
 	if err != nil || !strings.Contains(changed.Body, "repaired") {
 		t.Errorf("a tie should let the change stand: %v", err)
+	}
+}
+
+func TestCancelStopsReviewLoopImmediately(t *testing.T) {
+	r, writer, skeptic, referee := improveRun(t, 1)
+	r.cfg.revisions = 2
+	ctx, cancel := context.WithCancel(context.Background())
+	skeptic.answers["review"] = func(string) (string, error) {
+		cancel()
+		return "", context.Canceled
+	}
+	referee.answers["review"] = func(string) (string, error) {
+		return "", context.Canceled
+	}
+	r.improve(ctx, startDraft(), time.Now())
+	for _, a := range []*taskAgent{writer, skeptic, referee} {
+		for _, c := range a.calls {
+			if c == "discuss-draft" || c == "decide-draft" || c == "compare-drafts" || c == "skeptic" {
+				t.Errorf("%s ran %q after cancellation", a.Name(), c)
+			}
+		}
+	}
+}
+
+func TestImproveSkipsWastedFinalReviewPass(t *testing.T) {
+	r, writer, skeptic, referee := improveRun(t, 1)
+	r.cfg.revisions = 1
+	skeptic.answers["decide-draft"] = func(string) (string, error) {
+		return `{"action":"revise","must_fix":["Tighten aim 1."],"reason":"needs work"}`, nil
+	}
+	referee.answers["decide-draft"] = skeptic.answers["decide-draft"]
+	writer.answers["decide-draft"] = skeptic.answers["decide-draft"]
+	judgeBy("repaired", skeptic, referee)
+	r.improve(context.Background(), startDraft(), time.Now())
+
+	reviews := 0
+	for _, c := range append(skeptic.calls, referee.calls...) {
+		if c == "review" {
+			reviews++
+		}
+	}
+	// Only 1 review round (2 reviewers) before the revision, NOT a second wasted round on Draft 2.
+	if reviews != 2 {
+		t.Errorf("expected 2 review calls (1 round), got %d", reviews)
+	}
+}
+
+func TestCompareDraftsPassesDiffAndRepairContextAndBreaksClearScoreTies(t *testing.T) {
+	r, _, skeptic, referee := improveRun(t, 1)
+	// Give referee its own answers map so the two judges can vote differently.
+	refAnswers := map[string]func(string) (string, error){}
+	for k, v := range referee.answers {
+		refAnswers[k] = v
+	}
+	referee.answers = refAnswers
+	var seenDiff, seenRepair atomic.Bool
+	skeptic.answers["compare-drafts"] = func(prompt string) (string, error) {
+		if strings.Contains(prompt, "SUMMARY OF DIFFERENCES") {
+			seenDiff.Store(true)
+		}
+		if strings.Contains(prompt, "referee-upheld objections") {
+			seenRepair.Store(true)
+		}
+		a := prompt[strings.Index(prompt, "VERSION A:"):strings.Index(prompt, "VERSION B:")]
+		if strings.Contains(a, "repaired") {
+			return `{"better":"A","score_a":9.0,"score_b":7.5,"reason":"Much stronger."}`, nil
+		}
+		return `{"better":"B","score_a":7.5,"score_b":9.0,"reason":"Much stronger."}`, nil
+	}
+	referee.answers["compare-drafts"] = func(prompt string) (string, error) {
+		a := prompt[strings.Index(prompt, "VERSION A:"):strings.Index(prompt, "VERSION B:")]
+		if strings.Contains(a, "repaired") {
+			return `{"better":"B","score_a":7.9,"score_b":8.0,"reason":"Slight preference."}`, nil
+		}
+		return `{"better":"A","score_a":8.0,"score_b":7.9,"reason":"Slight preference."}`, nil
+	}
+	// Repair context check through improve():
+	r.improve(context.Background(), startDraft(), time.Now())
+	if !seenDiff.Load() || !seenRepair.Load() {
+		t.Errorf("comparePrompt missing diff (%v) or repairContext (%v)", seenDiff.Load(), seenRepair.Load())
+	}
+	// Direct tieAdopts=false check: +1.5 vs -0.1 => mean delta +0.7 >= 0.25 => adopts!
+	cand := startDraft()
+	cand.Body += "\nrepaired line\n"
+	adopted, _, err := r.compareDrafts(context.Background(), startDraft(), cand, false)
+	if err != nil || !adopted {
+		t.Errorf("clear score-margin tie should adopt: adopted=%v err=%v", adopted, err)
+	}
+}
+
+func TestResumeDirCarriesLedgerAndIterationNumber(t *testing.T) {
+	prev := t.TempDir()
+	if err := os.WriteFile(filepath.Join(prev, "ledger.md"), []byte("[novelty, upheld] Prior finding.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prev, "iterations", "iteration-03"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, _, skeptic, referee := improveRun(t, 1)
+	r.cfg.resumeDir = prev
+	r.cfg.noRefine = true
+	judgeBy("repaired", skeptic, referee)
+	var skepticPrompt string
+	origSkeptic := skeptic.answers["skeptic"]
+	skeptic.answers["skeptic"] = func(p string) (string, error) { skepticPrompt = p; return origSkeptic(p) }
+	referee.answers["skeptic"] = skeptic.answers["skeptic"]
+
+	r.improve(context.Background(), startDraft(), time.Now())
+	if !strings.Contains(skepticPrompt, "Prior finding.") {
+		t.Errorf("resumed skeptic did not inherit ledger from -resume dir")
+	}
+	if len(r.iterations) != 1 || r.iterations[0].N != 4 {
+		t.Errorf("expected iteration 4 from -resume, got %+v", r.iterations)
+	}
+}
+
+func TestImproveStopsAfterConsecutiveFailedIterations(t *testing.T) {
+	origBackoff := failedIterationBackoff
+	failedIterationBackoff = 0
+	t.Cleanup(func() { failedIterationBackoff = origBackoff })
+
+	r, writer, skeptic, referee := improveRun(t, 0)
+	r.cfg.duration = 10 * time.Minute
+	fail := func(string) (string, error) { return "", errors.New("broken temp dir") }
+	for _, a := range []*taskAgent{writer, skeptic, referee} {
+		for _, task := range []string{"review", "discuss-draft", "decide-draft", "revise", "skeptic", "triage", "compare-drafts"} {
+			a.answers[task] = fail
+		}
+	}
+
+	r.improve(context.Background(), startDraft(), time.Now())
+	if len(r.iterations) != maxFailedIterations {
+		t.Fatalf("expected %d iterations before stopping, got %d", maxFailedIterations, len(r.iterations))
+	}
+}
+
+func TestMkdirTempFallsBackWhenTMPDIRMissing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "deleted-tmpdir")
+	t.Setenv("TMPDIR", missing)
+
+	dir, err := mkdirTemp("panel-test-")
+	if err != nil {
+		t.Fatalf("mkdirTemp failed when TMPDIR was missing: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if !strings.HasPrefix(dir, "/tmp/") {
+		t.Errorf("expected fallback under /tmp, got %s", dir)
 	}
 }

@@ -22,6 +22,12 @@ import (
 //go:embed guide/paper_guide.md
 var paperGuide string
 
+//go:embed templates/iclr/iclr2027_conference.sty
+var iclrSty string
+
+//go:embed templates/iclr/iclr2027_conference.bst
+var iclrBst string
+
 const (
 	formatPaper      = "paper"
 	formatCS264Paper = "cs264-paper"
@@ -437,6 +443,18 @@ func citedBib(bib, body string) string {
 
 // ---------- replies ----------
 
+// currentBib returns the active BibTeX base for merging new writer replies so
+// entries added in earlier revisions or iterations are never dropped.
+func (r *Run) currentBib() string {
+	if r.workingBib != "" {
+		return r.workingBib
+	}
+	if r.paper != nil {
+		return r.paper.Bib
+	}
+	return ""
+}
+
 // parsePaperReply reads a model's reply in the paper format. The Run fills in the rest.
 func (r *Run) parsePaperReply(reply string) (*Draft, error) {
 	latex := latexRe.FindStringSubmatch(reply)
@@ -458,7 +476,7 @@ func (r *Run) parsePaperReply(reply string) (*Draft, error) {
 	if m := bibBlockRe.FindStringSubmatch(reply); m != nil {
 		update = m[1]
 	}
-	d.Bib, d.BibChanged = mergeBib(r.paper.Bib, update)
+	d.Bib, d.BibChanged = mergeBib(r.currentBib(), update)
 	d.BibUpdate = update
 	return d, nil
 }
@@ -489,6 +507,39 @@ func checkPaper(d *Draft) []string {
 			add("%q: an unescaped %% starts a comment and hides the rest of the line. Write \\%% for a percentage.", snippet(line[max(0, i-20):min(len(line), i+10)]))
 			break
 		}
+	}
+	// Check for raw Unicode math symbols, em dashes, and unclosed $ outside verbatim/TikZ.
+	cleanBody := stripTikz(body)
+	inMath := false
+	seenMathSym := false
+	seenEmDash := false
+	runes := []rune(cleanBody)
+	for i := 0; i < len(runes); i++ {
+		rn := runes[i]
+		if rn == '\\' {
+			i++
+			continue
+		}
+		if rn == '$' {
+			if i+1 < len(runes) && runes[i+1] == '$' {
+				i++ // display math $$
+			}
+			inMath = !inMath
+			continue
+		}
+		if !seenMathSym && isMathSymbol(rn) {
+			seenMathSym = true
+			lo, hi := max(0, i-18), min(len(runes), i+18)
+			add("The character %q near %q must be written as a LaTeX command in math mode.", string(rn), snippet(string(runes[lo:hi])))
+		}
+		if !seenEmDash && rn == '\u2014' {
+			seenEmDash = true
+			lo, hi := max(0, i-18), min(len(runes), i+18)
+			add("Em dash found near %q: rewrite with commas, colons or parentheses.", snippet(string(runes[lo:hi])))
+		}
+	}
+	if inMath {
+		add("A formula is never closed: the number of $ delimiters is odd.")
 	}
 	entries, _ := parseBib(d.Bib)
 	keys := map[string]bool{}
@@ -802,11 +853,12 @@ func (r *Run) paperConvertPrompt(a Agent, d *Draft) string {
 
 type paperTemplate struct {
 	Desc        string
-	Class       string   // the class line and the packages the template brings
-	Drop        []string // packages of the student's preamble that the class replaces or forbids
+	Class       string            // the class line and the packages the template brings
+	Drop        []string          // packages of the student's preamble that the class replaces or forbids
 	BibStyle    string
 	FrontMatter string
 	TwoColumn   bool
+	Assets      map[string]string // extra style files (.sty, .bst) written beside main.tex and into compile dirs
 }
 
 var layoutPackages = []string{"geometry", "fullpage", "mathptmx", "times", "newtxtext", "newtxmath", "libertine", "setspace", "titlesec", "fancyhdr", "parskip", "sectsty", "fontenc", "inputenc", "lmodern"}
@@ -856,9 +908,20 @@ var templates = map[string]*paperTemplate{
 		BibStyle:    "splncs04",
 		FrontMatter: "\\title{...}, \\author{Name}, \\institute{affiliation}, \\maketitle, then the abstract environment and \\keywords{...} if wanted. End with \\bibliographystyle{splncs04} and \\bibliography{...}.",
 	},
+	"iclr": {
+		Desc:        "ICLR 2027 conference (single column, 10 pt)",
+		Class:       "\\documentclass{article}\n\\usepackage{iclr2027_conference,times}\n\\usepackage{hyperref}\n\\usepackage{url}\n\\iclrfinalcopy\n",
+		Drop:        append(append([]string{}, layoutPackages...), "natbib", "hyperref", "url"),
+		BibStyle:    "iclr2027_conference",
+		FrontMatter: "\\title{...}, \\author{Name \\\\ Affiliation \\\\ \\texttt{email}} (do not use acmart's \\affiliation command; separate co-authors with \\And), \\maketitle, then the abstract environment (single paragraph, after \\maketitle). End with \\bibliographystyle{iclr2027_conference} and \\bibliography{...}.",
+		Assets: map[string]string{
+			"iclr2027_conference.sty": iclrSty,
+			"iclr2027_conference.bst": iclrBst,
+		},
+	},
 }
 
-var templateNames = []string{"keep", "article", "twocolumn", "acmart-sigplan", "acmart-sigconf", "ieee", "lncs"}
+var templateNames = []string{"keep", "article", "twocolumn", "acmart-sigplan", "acmart-sigconf", "ieee", "lncs", "iclr"}
 
 var usepackageRe = regexp.MustCompile(`^\\(?:usepackage|RequirePackage)\s*(\[[^\]]*\])?\s*\{([^}]*)\}`)
 
@@ -941,6 +1004,9 @@ func carriedStatements(preamble string, t *paperTemplate) []string {
 func templatePreamble(name string, student string, logf func(string, ...any)) string {
 	t := templates[name]
 	carried := carriedStatements(student, t)
+	if len(t.Assets) > 0 {
+		texExtraAssets = t.Assets
+	}
 	compiles := func(lines []string) bool {
 		src := t.Class + strings.Join(lines, "\n") + "\n\\begin{document}\nx\n\\end{document}\n"
 		_, err := compileTeX(src)
@@ -1046,6 +1112,20 @@ func (r *Run) writePaper(d *Draft) {
 	if strings.TrimSpace(d.Bib) != "" || fileExists(r.paper.BibPath) {
 		files = append(files, struct{ path, data string }{r.paper.BibPath, bib})
 	}
+	if t := templates[r.cfg.template]; t != nil && len(t.Assets) > 0 {
+		names := make([]string, 0, len(t.Assets))
+		for name := range t.Assets {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			files = append(files, struct{ path, data string }{filepath.Join(filepath.Dir(r.paper.Main), name), t.Assets[name]})
+		}
+	}
+	if r.paper != nil {
+		r.paper.Bib = d.Bib
+		r.workingBib = d.Bib
+	}
 	for _, f := range files {
 		if old, err := os.ReadFile(f.path); err == nil && string(old) == f.data {
 			continue
@@ -1069,6 +1149,7 @@ func (r *Run) loadPaperDraft() (*Draft, error) {
 		return nil, err
 	}
 	r.paper = p
+	r.workingBib = p.Bib
 	if r.cfg.subject == "" {
 		r.cfg.subject = p.Title
 	}
@@ -1325,14 +1406,14 @@ func checkPaperMode(cfg *config, article *articleFormat) error {
 
 // checkPanel checks -panel, -writer and -judges, and puts the panel in its speaking order.
 func (r *Run) checkPanel() error {
-	canonical := []string{"astra", "opus", "fable"}
+	canonical := []string{"astra", "opus", "fable", "neon"}
 	if len(r.cfg.panel) == 0 {
-		r.cfg.panel = canonical
+		r.cfg.panel = []string{"astra", "opus", "fable"}
 	}
 	in := map[string]bool{}
 	for _, k := range r.cfg.panel {
 		if _, ok := r.agents[k]; !ok {
-			return fmt.Errorf("-panel: unknown panelist %q (use astra, opus or fable)", k)
+			return fmt.Errorf("-panel: unknown panelist %q (use astra, opus, fable or neon)", k)
 		}
 		if in[k] {
 			return fmt.Errorf("-panel names %s twice", k)

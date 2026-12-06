@@ -21,6 +21,7 @@ use oyl_model::{
 use serde_json::Value;
 
 use crate::{
+    antigravity::{AntigravityParser, user_stdin as agy_stdin},
     claude::ClaudeParser,
     codex::CodexParser,
     detect::Setup,
@@ -321,15 +322,20 @@ fn status_for(name: &str, detail: Option<&str>) -> Option<String> {
         .and_then(|d| serde_json::from_str(d).ok())
         .unwrap_or(Value::Null);
     match name {
-        "WebSearch" | "web_search" => {
+        "WebSearch" | "web_search" | "search_web" => {
             let query = input
                 .get("query")
+                .or_else(|| input.get("Query"))
                 .and_then(Value::as_str)
                 .unwrap_or("the web");
             Some(format!("Searching: {}…", tools::clip(query, 80)))
         }
-        "WebFetch" | "web_fetch" => {
-            let url = input.get("url").and_then(Value::as_str).unwrap_or_default();
+        "WebFetch" | "web_fetch" | "read_url_content" => {
+            let url = input
+                .get("url")
+                .or_else(|| input.get("Url"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let host = url.split_once("://").map_or(url, |(_, rest)| rest);
             let host = host.split(['/', '?', '#']).next().unwrap_or(host);
             Some(format!("Reading: {host}…"))
@@ -590,6 +596,77 @@ impl FactChecker for CodexFactChecker {
         let inner = process::begin("oyl-fact-check", move |turn| {
             let mut parser = CodexParser::new(cwd, None);
             turn.run_agent(&spawn, &mut parser, "Codex");
+        })?;
+        fact_check_events(inner, request, FACT_CHECK_TIMEOUT)
+    }
+}
+
+/// Fact checks with the `agy` (Antigravity) CLI, using web search.
+pub struct AntigravityFactChecker {
+    setup: Arc<Setup>,
+}
+
+impl AntigravityFactChecker {
+    /// A checker that uses the `agy` / `antigravity` found by `setup`.
+    pub fn new(setup: Arc<Setup>) -> Self {
+        Self { setup }
+    }
+}
+
+/// The `agy` arguments of one fact check (the prompt goes to stdin as NDJSON).
+pub(crate) fn antigravity_args(model: Option<&str>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--disable-slash-commands",
+        "--effort",
+        "medium",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    if let Some(model) = model {
+        args.push("--model".into());
+        args.push(model.into());
+    }
+    args
+}
+
+impl FactChecker for AntigravityFactChecker {
+    fn name(&self) -> String {
+        "Antigravity (web search)".into()
+    }
+
+    fn check(&self, request: FactCheckRequest) -> anyhow::Result<FactCheckHandle> {
+        if request.text.trim().is_empty() {
+            return Ok(nothing_to_check());
+        }
+        let detection = self.setup.detection();
+        let Some(agy) = detection.antigravity.clone() else {
+            anyhow::bail!("Antigravity is not installed: the agy command was not found");
+        };
+        let model = request
+            .model
+            .clone()
+            .filter(|m| !m.is_empty() && m != crate::antigravity::DEFAULT_MODEL);
+        let cwd = scratch_dir();
+        let prompt = format!(
+            "{}\nUse web search only; do not run commands or read files.\n\n{}",
+            system_prompt(request.engine),
+            user_message(&request)
+        );
+        let spawn = Spawn {
+            program: agy.path,
+            args: antigravity_args(model.as_deref()),
+            cwd: cwd.clone(),
+            env: detection.child_env(),
+            stdin: agy_stdin(&prompt),
+        };
+        let inner = process::begin("oyl-fact-check", move |turn| {
+            let mut parser = AntigravityParser::new(cwd, None);
+            turn.run_agent(&spawn, &mut parser, "Antigravity");
         })?;
         fact_check_events(inner, request, FACT_CHECK_TIMEOUT)
     }

@@ -46,9 +46,9 @@ const tinyBib = `% my refs
 
 // paperGlobals puts back what paper mode sets for the whole process.
 func paperGlobals(t *testing.T) {
-	ev, base, search, roots, graphics, rub := events, texBaseDirs, texSearchDirs, texResultRoots, outlineGraphicsPaths, rubric
+	ev, base, search, roots, graphics, rub, assets := events, texBaseDirs, texSearchDirs, texResultRoots, outlineGraphicsPaths, rubric, texExtraAssets
 	t.Cleanup(func() {
-		events, texBaseDirs, texSearchDirs, texResultRoots, outlineGraphicsPaths, rubric = ev, base, search, roots, graphics, rub
+		events, texBaseDirs, texSearchDirs, texResultRoots, outlineGraphicsPaths, rubric, texExtraAssets = ev, base, search, roots, graphics, rub, assets
 	})
 }
 
@@ -394,5 +394,141 @@ func TestCS264PaperPromptsAskForProse(t *testing.T) {
 	guide := realGuide(t, cs264PaperGuideFile)
 	if strings.Contains(guide, "never writes the paper") || !strings.Contains(guide, "Klees") {
 		t.Error("the CS 264 paper guide")
+	}
+}
+
+func TestWorkingBibKeepsNewCitationsAcrossRevisions(t *testing.T) {
+	paperGlobals(t)
+	dir := tinyPaperDir(t)
+	r, err := newRun(paperConfig(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := r.loadPaperDraft()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Draft 1 adds a brand-new citation key.
+	reply1 := "TITLE: A Tiny Paper\n<<<BIBTEX\n@article{added2026,\n  author = {Doe, Jane},\n  title = {Added Paper},\n  journal = {PLDI},\n  year = {2026}\n}\nBIBTEX>>>\n<<<LATEX\n\\section{Introduction}\nSee \\citep{knuth1984,added2026}.\nLATEX>>>\n"
+	d1, err := r.parsePaperReply(reply1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.workingBib = d1.Bib
+	// Draft 2 omits added2026 from BIBTEX (per prompt rule "Entries you leave out stay").
+	reply2 := "TITLE: A Tiny Paper\n<<<BIBTEX\n\nBIBTEX>>>\n<<<LATEX\n\\section{Introduction}\nStill cites \\citep{knuth1984,added2026}.\nLATEX>>>\n"
+	d2, err := r.parsePaperReply(reply2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issues := checkPaper(d2); len(issues) > 0 {
+		t.Errorf("citation added in earlier revision was dropped: %v (seed bib len=%d)", issues, len(seed.Bib))
+	}
+}
+
+func TestCheckPaperCatchesUnicodeEmDashAndUnclosedMath(t *testing.T) {
+	d := &Draft{
+		Format: formatPaper,
+		Bib:    tinyBib,
+		Body:   "\\section{A}\nWe use α — and an unclosed $x + 1.\n",
+	}
+	issues := strings.Join(checkPaper(d), "\n")
+	for _, want := range []string{"math mode", "Em dash", "never closed"} {
+		if !strings.Contains(issues, want) {
+			t.Errorf("checkPaper missed %q:\n%s", want, issues)
+		}
+	}
+}
+
+func TestRefreshResultsKeepsRealPaperDirAboveOyl(t *testing.T) {
+	paperGlobals(t)
+	root := t.TempDir()
+	resDir := filepath.Join(root, "results")
+	must(t, os.MkdirAll(resDir, 0o755))
+	paper := filepath.Join(root, "final-paper")
+	branch := filepath.Join(paper, ".oyl", "branches", "b1")
+	must(t, os.MkdirAll(branch, 0o755))
+	must(t, os.WriteFile(filepath.Join(branch, "main.tex"), []byte(tinyPaper), 0o644))
+	must(t, os.WriteFile(filepath.Join(branch, "refs.bib"), []byte(tinyBib), 0o644))
+
+	cfg := paperConfig(t, branch)
+	cfg.results = []string{resDir}
+	r, err := newRun(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.setTexPaths(branch)
+	if _, err := r.loadPaperDraft(); err != nil {
+		t.Fatal(err)
+	}
+	// New result lands mid-run.
+	must(t, os.WriteFile(filepath.Join(resDir, "summary.md"), []byte("Found 42 bugs.\n"), 0o644))
+	r.refreshResults()
+	foundPaper := false
+	for _, d := range texSearchDirs {
+		if d == paper {
+			foundPaper = true
+		}
+	}
+	if !foundPaper {
+		t.Errorf("refreshResults lost realPaperDir %s: texSearchDirs=%v", paper, texSearchDirs)
+	}
+	if len(texResultRoots) != 1 || texResultRoots[0] != resDir {
+		t.Errorf("refreshResults did not update texResultRoots: %v", texResultRoots)
+	}
+}
+
+func TestParseAntigravityStream(t *testing.T) {
+	stream := `{"event":"init","conversation_id":"conv-1","init":{"cwd":"/tmp"}}
+{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"Hello "}}
+{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"world."}}
+{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"Hello world.","usage":{"input_tokens":10,"output_tokens":2}}}
+`
+	text, errMsg, failed := parseAntigravityStream([]byte(stream))
+	if failed || errMsg != "" || text != "Hello world." {
+		t.Errorf("got text=%q err=%q failed=%v", text, errMsg, failed)
+	}
+	errStream := `{"event":"result","result":{"status":"ERROR","response":"","error":"quota exceeded"}}`
+	_, errMsg, failed = parseAntigravityStream([]byte(errStream))
+	if !failed || errMsg != "quota exceeded" {
+		t.Errorf("expected error result, got err=%q failed=%v", errMsg, failed)
+	}
+}
+
+func TestNeonPanelistAccepted(t *testing.T) {
+	paperGlobals(t)
+	dir := tinyPaperDir(t)
+	cfg := paperConfig(t, dir)
+	cfg.panel = []string{"astra", "opus", "neon"}
+	cfg.writer = "neon"
+	r, err := newRun(cfg)
+	if err != nil {
+		t.Fatalf("neon should be a valid panelist: %v", err)
+	}
+	if strings.Join(r.order, ",") != "astra,opus,neon" {
+		t.Errorf("order: %v", r.order)
+	}
+}
+
+func TestICLRTemplateCompilesAndWritesStyleFiles(t *testing.T) {
+	dir := tinyPaperDir(t)
+	cfg := paperConfig(t, dir)
+	cfg.template, cfg.maxIterations = "iclr", 1
+	_, evs := runPaperEvents(t, cfg)
+	main, _ := os.ReadFile(filepath.Join(dir, "main.tex"))
+	src := string(main)
+	for _, want := range []string{
+		`\usepackage{iclr2027_conference,times}`,
+		`\iclrfinalcopy`,
+		`\bibliographystyle{iclr2027_conference}`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("ICLR paper lacks %q:\n%s\nlast event: %v", want, src, evs[len(evs)-1])
+		}
+	}
+	for _, asset := range []string{"iclr2027_conference.sty", "iclr2027_conference.bst"} {
+		if !fileExists(filepath.Join(dir, asset)) {
+			t.Errorf("ICLR asset %s was not written beside main.tex", asset)
+		}
 	}
 }

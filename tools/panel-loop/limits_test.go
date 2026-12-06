@@ -175,3 +175,18 @@ func TestSummary(t *testing.T) {
 		t.Error("a nil tracker must do nothing")
 	}
 }
+
+func TestPaidProbeIsNotCalledMidWaitBeforeReset(t *testing.T) {
+	c := &fakeClock{now: time.Unix(1_800_000_000, 0)}
+	l := c.tracker(90)
+	reads := 0
+	l.read[providerAnthropic] = func(context.Context) error { reads++; return nil }
+	// Known reset 1 hour away: should NOT burn Haiku probes every 10 minutes before reset.
+	l.observe(providerAnthropic, []limitWindow{{Name: "five_hour", UsedPct: 95, Resets: c.now.Add(time.Hour)}})
+	if err := l.wait(context.Background(), providerAnthropic); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 1 {
+		t.Errorf("expected exactly 1 probe at reset time, got %d", reads)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -149,13 +150,94 @@ Fix each one properly, and keep everything else that works. Body must be %d word
 	return b.String()
 }
 
-func (r *Run) comparePrompt(a Agent, first, second *Draft) string {
+// draftDiff summarizes lines that differ between Version A and Version B (kept blind as A/B)
+// so judges can quickly see what changed between two long drafts.
+func draftDiff(a, b string) string {
+	la := strings.Split(strings.TrimSpace(a), "\n")
+	lb := strings.Split(strings.TrimSpace(b), "\n")
+	setA := map[string]int{}
+	for _, line := range la {
+		if t := strings.TrimSpace(line); t != "" {
+			setA[t]++
+		}
+	}
+	setB := map[string]int{}
+	for _, line := range lb {
+		if t := strings.TrimSpace(line); t != "" {
+			setB[t]++
+		}
+	}
+	var onlyA, onlyB []string
+	remB := map[string]int{}
+	for k, v := range setB {
+		remB[k] = v
+	}
+	for _, line := range la {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if remB[t] > 0 {
+			remB[t]--
+			continue
+		}
+		onlyA = append(onlyA, oneLine(t, 160))
+	}
+	remA := map[string]int{}
+	for k, v := range setA {
+		remA[k] = v
+	}
+	for _, line := range lb {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if remA[t] > 0 {
+			remA[t]--
+			continue
+		}
+		onlyB = append(onlyB, oneLine(t, 160))
+	}
+	if len(onlyA) == 0 && len(onlyB) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	const maxItems = 20
+	fmt.Fprintf(&out, "SUMMARY OF DIFFERENCES (%d lines unique to A, %d lines unique to B):\n", len(onlyA), len(onlyB))
+	for i, s := range onlyA {
+		if i == maxItems {
+			fmt.Fprintf(&out, "  ... and %d more lines only in A\n", len(onlyA)-maxItems)
+			break
+		}
+		fmt.Fprintf(&out, "  [only A] %s\n", s)
+	}
+	for i, s := range onlyB {
+		if i == maxItems {
+			fmt.Fprintf(&out, "  ... and %d more lines only in B\n", len(onlyB)-maxItems)
+			break
+		}
+		fmt.Fprintf(&out, "  [only B] %s\n", s)
+	}
+	return out.String()
+}
+
+func (r *Run) comparePrompt(a Agent, first, second *Draft, diffSummary string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "TASK: compare-drafts\nYou are %s, a judge. Two versions of one %s follow, in random order. %s\n\n", a.Label(), r.format().Name, r.format().judgeFor())
 	b.WriteString(r.contextBlock(false))
 	b.WriteString("VERSION A:\n<a>\n" + first.text() + "\n</a>\n\nVERSION B:\n<b>\n" + second.text() + "\n</b>\n\n")
+	if diffSummary != "" {
+		b.WriteString(diffSummary + "\n")
+	}
 	if r.changeRequest != "" {
 		b.WriteString("One version makes this change, which the student asked for:\n<request>\n" + r.changeRequest + "\n</request>\nThe request is settled: don't prefer a version for keeping what it removes. Judge whether the change is carried out well and whether it breaks the science or the writing.\n\n")
+	}
+	if len(r.repairContext) > 0 {
+		b.WriteString("One version was revised to fix these referee-upheld objections:\n")
+		for i, h := range r.repairContext {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, h)
+		}
+		b.WriteString("Check whether the revised version actually fixes these objections without hurting the rest of the text.\n\n")
 	}
 	extra := r.format().judgeExtra()
 	if r.requirements != "" && !r.format().Paper {
@@ -229,41 +311,95 @@ func (r *Run) panelWithout(key string) []Agent {
 	return out
 }
 
-// compareDrafts asks the judges, blind and in random order, whether the candidate
-// beats the best so far. A tie keeps the best so far, unless tieAdopts says otherwise.
-func (r *Run) compareDrafts(ctx context.Context, best, candidate *Draft, tieAdopts bool) (bool, []string) {
+// compareDrafts asks the judges in parallel, blind and in random order, whether the candidate
+// beats the best so far. On a split vote (tie), it adopts if tieAdopts is true or if the
+// candidate's mean judge score clearly beats the old version (margin >= 0.25).
+func (r *Run) compareDrafts(ctx context.Context, best, candidate *Draft, tieAdopts bool) (bool, []string, error) {
+	if err := ctx.Err(); err != nil {
+		return false, nil, err
+	}
 	r.phase("Compare")
+	judges := r.judges()
+	type outcome struct {
+		ok        bool
+		pickedNew bool
+		oldScore  float64
+		newScore  float64
+		note      string
+		stopErr   error
+	}
+	outcomes := make([]outcome, len(judges))
+	// Pre-roll random flips on the calling goroutine so rand is never accessed concurrently.
+	flips := make([]bool, len(judges))
+	for i := range judges {
+		flips[i] = rand.Intn(2) == 0
+	}
+	diffNormal := draftDiff(best.Body, candidate.Body)
+	diffFlipped := draftDiff(candidate.Body, best.Body)
+
+	var wg sync.WaitGroup
+	for i, judge := range judges {
+		wg.Add(1)
+		go func(i int, judge Agent, flipped bool) {
+			defer wg.Done()
+			a, b, diff := best, candidate, diffNormal
+			if flipped {
+				a, b, diff = candidate, best, diffFlipped
+			}
+			var c draftComparison
+			if err := r.askJSON(ctx, judge, "compare-drafts", r.comparePrompt(judge, a, b, diff), false, &c); err != nil {
+				if isStopError(err) {
+					outcomes[i].stopErr = err
+					return
+				}
+				r.logf("    warning: %s could not judge: %s", judge.Name(), firstLine(err.Error()))
+				return
+			}
+			pickedCandidate := strings.EqualFold(strings.TrimSpace(c.Better), "B") != flipped
+			oldScore, newScore := c.ScoreA, c.ScoreB
+			if flipped {
+				oldScore, newScore = c.ScoreB, c.ScoreA
+			}
+			outcomes[i] = outcome{
+				ok:        true,
+				pickedNew: pickedCandidate,
+				oldScore:  oldScore,
+				newScore:  newScore,
+				note:      fmt.Sprintf("%s: old %.1f, new %.1f. %s", judge.Name(), oldScore, newScore, oneLine(c.Reason, 200)),
+			}
+		}(i, judge, flips[i])
+	}
+	wg.Wait()
+
 	wins, votes := 0, 0
 	var notes []string
 	var oldSum, newSum float64
-	for _, judge := range r.judges() {
-		flipped := rand.Intn(2) == 0
-		a, b := best, candidate
-		if flipped {
-			a, b = candidate, best
+	var stopErr error
+	for _, o := range outcomes {
+		if o.stopErr != nil && stopErr == nil {
+			stopErr = o.stopErr
 		}
-		var c draftComparison
-		if err := r.askJSON(ctx, judge, "compare-drafts", r.comparePrompt(judge, a, b), false, &c); err != nil {
-			r.logf("    warning: %s could not judge: %s", judge.Name(), firstLine(err.Error()))
+		if !o.ok {
 			continue
 		}
 		votes++
-		pickedCandidate := strings.EqualFold(strings.TrimSpace(c.Better), "B") != flipped
-		oldScore, newScore := c.ScoreA, c.ScoreB
-		if flipped {
-			oldScore, newScore = c.ScoreB, c.ScoreA
-		}
-		if pickedCandidate {
+		if o.pickedNew {
 			wins++
 		}
-		oldSum, newSum = oldSum+oldScore, newSum+newScore
-		note := fmt.Sprintf("%s: old %.1f, new %.1f. %s", judge.Name(), oldScore, newScore, oneLine(c.Reason, 200))
-		notes = append(notes, note)
-		r.logf("    %s", note)
+		oldSum, newSum = oldSum+o.oldScore, newSum+o.newScore
+		notes = append(notes, o.note)
+		r.logf("    %s", o.note)
 	}
-	adopted := votes > 0 && (wins*2 > votes || tieAdopts && wins*2 == votes)
+	if stopErr != nil && votes == 0 {
+		return false, notes, stopErr
+	}
+	oldMean, newMean := 0.0, 0.0
 	if votes > 0 {
-		oldMean, newMean := oldSum/float64(votes), newSum/float64(votes)
+		oldMean, newMean = oldSum/float64(votes), newSum/float64(votes)
+	}
+	tie := votes > 0 && wins*2 == votes
+	adopted := votes > 0 && (wins*2 > votes || (tie && (tieAdopts || newMean >= oldMean+0.25)))
+	if votes > 0 {
 		r.state.mu.Lock()
 		r.lastCompare = [2]float64{oldMean, newMean}
 		if adopted {
@@ -274,7 +410,7 @@ func (r *Run) compareDrafts(ctx context.Context, best, candidate *Draft, tieAdop
 		}
 		r.state.mu.Unlock()
 	}
-	return adopted, notes
+	return adopted, notes, stopErr
 }
 
 // judgeable cuts a version to its page limit, as judges compare what could ship.
@@ -291,49 +427,65 @@ func (r *Run) judgeable(ctx context.Context, d *Draft, iteration int) *Draft {
 // repairBest has the writer make a requested fix. The result goes straight to the judges, so a
 // refine step can't bury it in other changes, and it stands unless they prefer the old text outright.
 func (r *Run) repairBest(ctx context.Context, writer Agent, best *Draft, prompt string, holes []string, iteration int, rec *iterationRecord) (*Draft, error) {
+	if err := ctx.Err(); err != nil {
+		r.openHoles = append(r.openHoles, holes...)
+		return best, err
+	}
 	r.phase("Repair")
 	repaired, err := r.askDraft(ctx, writer, "revise", prompt, r.cfg.web)
 	if err != nil {
 		r.openHoles = append(r.openHoles, holes...)
 		return best, err
 	}
+	if repaired.Bib != "" {
+		r.workingBib = repaired.Bib
+	}
 	repaired = r.judgeable(ctx, r.prepare(ctx, writer, repaired), iteration)
+	if err := ctx.Err(); err != nil {
+		r.workingBib = best.Bib
+		r.openHoles = append(r.openHoles, holes...)
+		return best, err
+	}
 	adopted := false
+	var cmpErr error
 	if problems := r.formatProblems(repaired); len(problems) > 0 {
 		r.logf("iteration %d: the repair is not judged, as it is the wrong kind of text: %s", iteration, firstLine(problems[0]))
 	} else {
+		r.repairContext = holes
+		defer func() { r.repairContext = nil }()
 		var notes []string
-		adopted, notes = r.compareDrafts(ctx, best, repaired, true)
+		adopted, notes, cmpErr = r.compareDrafts(ctx, best, repaired, true)
 		rec.Comparison = append(rec.Comparison, notes...)
 	}
 	if !adopted {
+		r.workingBib = best.Bib
 		r.logf("iteration %d: the judges reject the repair, so %d upheld holes stay open", iteration, len(holes))
 		r.iterationLine("Repair rejected: %s stay open.", plural(len(holes), "upheld objection"))
 		r.openHoles = append(r.openHoles, holes...)
-		return best, nil
+		return best, cmpErr
 	}
 	rec.Repaired = true
 	r.iterationLine("Repair stands: %s fixed (judges %.1f vs %.1f).", plural(len(holes), "objection"), r.lastCompare[1], r.lastCompare[0])
 	_ = repaired.save(r.out)
 	r.newBest(repaired)
 	r.logf("iteration %d: the repair is the best so far (%d words)", iteration, texWords(repaired.Body))
-	return repaired, nil
+	return repaired, cmpErr
 }
 
-// leftoverHoles is what earlier iterations upheld and no version on disk has fixed: a run
-// that stopped, or an older run whose repairs were lost to a later comparison.
-func (r *Run) leftoverHoles(last int) []string {
+// leftoverHolesIn is what earlier iterations in dir upheld and no version on disk has fixed.
+func leftoverHolesIn(dir string, last int) []string {
 	var holes []string
 	for n := last; n >= 1; n-- {
 		var rec iterationRecord
-		b, err := os.ReadFile(filepath.Join(r.iterationDir(n), "record.json"))
+		itDir := filepath.Join(dir, "iterations", fmt.Sprintf("iteration-%02d", n))
+		b, err := os.ReadFile(filepath.Join(itDir, "record.json"))
 		if err != nil || json.Unmarshal(b, &rec) != nil || rec.Repaired {
 			break
 		}
 		var skeptic struct {
 			Accepted []string `json:"upheld"`
 		}
-		if b, err := os.ReadFile(filepath.Join(r.iterationDir(n), "skeptic.json")); err == nil && json.Unmarshal(b, &skeptic) == nil {
+		if b, err := os.ReadFile(filepath.Join(itDir, "skeptic.json")); err == nil && json.Unmarshal(b, &skeptic) == nil {
 			holes = append(skeptic.Accepted, holes...)
 		}
 		// A version adopted here held the repairs up to the iteration before.
@@ -342,6 +494,12 @@ func (r *Run) leftoverHoles(last int) []string {
 		}
 	}
 	return holes
+}
+
+// leftoverHoles is what earlier iterations upheld and no version on disk has fixed: a run
+// that stopped, or an older run whose repairs were lost to a later comparison.
+func (r *Run) leftoverHoles(last int) []string {
+	return leftoverHolesIn(r.out, last)
 }
 
 // applyChange makes what the student asks for in -change. Only what the judges let stand goes further.
@@ -417,7 +575,11 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 	r.improving = true
 	_ = best.save(r.out)
 	// A resumed run remembers what earlier iterations already raised.
-	if b, err := os.ReadFile(filepath.Join(r.out, "ledger.md")); err == nil && len(r.ledger) == 0 {
+	ledgerSource := r.out
+	if !fileExists(filepath.Join(r.out, "ledger.md")) && r.cfg.resumeDir != "" {
+		ledgerSource = r.cfg.resumeDir
+	}
+	if b, err := os.ReadFile(filepath.Join(ledgerSource, "ledger.md")); err == nil && len(r.ledger) == 0 {
 		for _, line := range strings.Split(string(b), "\n") {
 			if line = strings.TrimSpace(line); line != "" {
 				r.ledger = append(r.ledger, line)
@@ -426,6 +588,16 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 	}
 
 	first := nextIteration(r.out)
+	leftoverFrom := r.out
+	leftoverLast := first - 1
+	if first == 1 && r.cfg.resumeDir != "" {
+		if prev := nextIteration(r.cfg.resumeDir); prev > 1 {
+			first = prev
+			leftoverFrom = r.cfg.resumeDir
+			leftoverLast = prev - 1
+			r.logf("improve: continuing from %s at iteration %d (%d ledger entries)", r.cfg.resumeDir, first, len(r.ledger))
+		}
+	}
 	var last time.Duration
 	// whyStop says why that iteration should not start, if so.
 	whyStop := func(iteration int) string {
@@ -439,10 +611,19 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 		}
 		return ""
 	}
-	if whyStop(first) == "" {
-		best = r.repairLeftovers(ctx, writer, best, first-1)
+	if whyStop(first) == "" && ctx.Err() == nil {
+		if leftoverFrom == r.out {
+			best = r.repairLeftovers(ctx, writer, best, leftoverLast)
+		} else if holes := leftoverHolesIn(leftoverFrom, leftoverLast); len(holes) > 0 {
+			r.logf("improve: repairing %d holes carried over from %s", len(holes), leftoverFrom)
+			var rec iterationRecord
+			if repaired, err := r.repairBest(ctx, writer, best, r.repairHolesPrompt(writer, best, holes, skepticLens{Name: "several angles"}), holes, first-1, &rec); err == nil {
+				best = repaired
+			}
+		}
 	}
 	r.loadRecords()
+	consecutiveFailed := 0
 	for iteration := first; ; iteration++ {
 		if why := whyStop(iteration); why != "" {
 			r.logf("improve: %s", why)
@@ -452,6 +633,7 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 			break
 		}
 		began := time.Now()
+		okBefore, failBefore := r.callCounts()
 		r.refreshResults()
 		r.logf("==== iteration %d (%s left) | %s", iteration, time.Until(deadline).Round(time.Minute), r.limits.summary())
 		rec := iterationRecord{N: iteration}
@@ -461,19 +643,30 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 
 		// Refine: the panel reviews and revises.
 		if !r.cfg.noRefine {
+			r.workingBib = best.Bib
 			refined, accepted, err := r.reviewLoop(ctx, writer, best)
 			rec.Accepted = accepted
 			if stopOnError(r, err) {
+				r.workingBib = best.Bib
+				break
+			}
+			if ctx.Err() != nil {
+				r.workingBib = best.Bib
 				break
 			}
 			refined = r.judgeable(ctx, refined, iteration)
+			if ctx.Err() != nil {
+				r.workingBib = best.Bib
+				break
+			}
 
 			// Compare: only an improvement replaces the best version, and only of the right kind.
 			if problems := r.formatProblems(refined); len(problems) > 0 && refined != best {
+				r.workingBib = best.Bib
 				r.logf("iteration %d: not judged, as it is the wrong kind of text: %s", iteration, firstLine(problems[0]))
 				r.iterationLine("Review: the revision is not judged, it breaks a rule: %s", oneLine(problems[0], 160))
 			} else if refined != best {
-				adopted, notes := r.compareDrafts(ctx, best, refined, false)
+				adopted, notes, cmpErr := r.compareDrafts(ctx, best, refined, false)
 				rec.Adopted, rec.Comparison = adopted, notes
 				if adopted {
 					best = refined
@@ -482,12 +675,22 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 					r.logf("iteration %d: the new version is the best so far (%d words)", iteration, texWords(best.Body))
 					r.iterationLine("Review: new best (judges %.1f vs %.1f).", r.lastCompare[1], r.lastCompare[0])
 				} else {
+					r.workingBib = best.Bib
 					r.logf("iteration %d: the judges keep the previous version", iteration)
 					r.iterationLine("Review: kept previous (judges %.1f vs %.1f).", r.lastCompare[0], r.lastCompare[1])
 				}
-			} else {
+				if stopOnError(r, cmpErr) {
+					r.saveIteration(rec, began, best, nil)
+					break
+				}
+			} else if err == nil {
 				r.iterationLine("Review: the panel accepted the version as it is.")
 			}
+		}
+
+		if ctx.Err() != nil {
+			r.saveIteration(rec, began, best, nil)
+			break
 		}
 
 		// Skeptic: attack the best version, then repair what holds up.
@@ -505,6 +708,7 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 		}
 		if report != nil && len(report.Accepted) > 0 {
 			r.logf("iteration %d: %s repairs %d holes", iteration, writer.Name(), len(report.Accepted))
+			r.workingBib = best.Bib
 			repaired, err := r.repairBest(ctx, writer, best, r.repairHolesPrompt(writer, best, report.Accepted, lens), report.Accepted, iteration, &rec)
 			best = repaired
 			if stopOnError(r, err) {
@@ -514,10 +718,32 @@ func (r *Run) improve(ctx context.Context, start *Draft, startedAt time.Time) *D
 		}
 		r.saveIteration(rec, began, best, report)
 		last = time.Since(began)
+		okAfter, failAfter := r.callCounts()
+		if okAfter == okBefore && failAfter > failBefore {
+			consecutiveFailed++
+			if consecutiveFailed >= maxFailedIterations {
+				r.logf("improve: stopping after %d consecutive iterations with no successful model calls", consecutiveFailed)
+				break
+			}
+			if wait := failedIterationBackoff * time.Duration(consecutiveFailed); wait > 0 {
+				t := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+				case <-t.C:
+				}
+			}
+		} else if okAfter > okBefore {
+			consecutiveFailed = 0
+		}
 	}
 	r.improving = false
 	return best
 }
+
+const maxFailedIterations = 3
+
+var failedIterationBackoff = 5 * time.Second
 
 // stopOnError reports whether the loop should end: out of time or cancelled. Any
 // other failure is one bad call, and the next iteration tries again.

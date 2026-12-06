@@ -28,6 +28,7 @@ type provider string
 const (
 	providerAnthropic provider = "anthropic"
 	providerOpenAI    provider = "openai"
+	providerGoogle    provider = "google"
 )
 
 const (
@@ -64,6 +65,11 @@ type limitTracker struct {
 	sleep    func(context.Context, time.Duration) error
 	// How to look at usage. A nil reader means this provider is only observed.
 	read map[provider]func(context.Context) error
+	// freeRead marks providers whose usage reader costs no tokens (e.g. codex app-server),
+	// so it is safe to re-check mid-wait before the known reset time.
+	freeRead map[provider]bool
+	// onWait is notified when a wait starts (non-zero until) and ends (zero until).
+	onWait func(p provider, until time.Time, why string)
 
 	mu      sync.Mutex
 	windows map[provider]map[string]limitWindow
@@ -85,11 +91,12 @@ func newLimitTracker(ceiling float64, logf func(string, ...any)) *limitTracker {
 				return ctx.Err()
 			}
 		},
-		read:    map[provider]func(context.Context) error{},
-		windows: map[provider]map[string]limitWindow{},
-		blocked: map[provider]time.Time{},
-		checked: map[provider]time.Time{},
-		noted:   map[provider]string{},
+		read:     map[provider]func(context.Context) error{},
+		freeRead: map[provider]bool{},
+		windows:  map[provider]map[string]limitWindow{},
+		blocked:  map[provider]time.Time{},
+		checked:  map[provider]time.Time{},
+		noted:    map[provider]string{},
 	}
 }
 
@@ -154,9 +161,23 @@ func (l *limitTracker) wait(ctx context.Context, p provider) error {
 	if l == nil || p == "" {
 		return nil
 	}
+	waited := false
+	defer func() {
+		if waited && l.onWait != nil {
+			l.onWait(p, time.Time{}, "")
+		}
+	}()
 	for {
-		l.refresh(ctx, p, false)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Only poll on staleness if we are not already waiting on a known future reset
+		// for a paid-probe provider (e.g. Anthropic Haiku).
 		until, why := l.blockedUntil(p)
+		if until.IsZero() || l.freeRead[p] {
+			l.refresh(ctx, p, false)
+			until, why = l.blockedUntil(p)
+		}
 		if until.IsZero() {
 			l.mu.Lock()
 			delete(l.noted, p)
@@ -174,11 +195,18 @@ func (l *limitTracker) wait(ctx context.Context, p provider) error {
 		if !l.deadline.IsZero() && now.Add(pause).After(l.deadline) {
 			pause = l.deadline.Sub(now)
 		}
+		waited = true
+		if l.onWait != nil {
+			l.onWait(p, until, why)
+		}
 		l.note(p, fmt.Sprintf("limit: waiting for %s until %s (%s): %s", p, until.Format("Mon 15:04"), until.Sub(now).Round(time.Minute), why))
 		if err := l.sleep(ctx, pause); err != nil {
 			return err
 		}
-		l.refresh(ctx, p, true)
+		// Only re-probe mid-wait if the reader is free or the known reset time has arrived.
+		if l.freeRead[p] || !l.now().Before(until) {
+			l.refresh(ctx, p, true)
+		}
 	}
 }
 
@@ -226,7 +254,7 @@ func (l *limitTracker) summary() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var parts []string
-	for _, p := range []provider{providerAnthropic, providerOpenAI} {
+	for _, p := range []provider{providerAnthropic, providerOpenAI, providerGoogle} {
 		names := make([]string, 0, len(l.windows[p]))
 		for name := range l.windows[p] {
 			names = append(names, name)

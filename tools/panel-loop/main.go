@@ -44,11 +44,11 @@ type config struct {
 	rounds, minRounds, ideas, board    int
 	discuss, revisions, words, retries int
 	writer, effort                     string
-	claudeBin, codexBin                string
-	opusModel, fableModel, astraModel  string
-	brainstormers                      []string
-	timeout                            time.Duration
-	web, dryRun                        bool
+	claudeBin, codexBin, antigravityBin          string
+	opusModel, fableModel, astraModel, neonModel string
+	brainstormers                                []string
+	timeout                                      time.Duration
+	web, dryRun                                  bool
 	// CS 264 outline
 	seedTex, seedBib string
 	results          []string
@@ -60,6 +60,7 @@ type config struct {
 	template           string
 	pages              int // -1: the format's page limit
 	requirementsPath   string
+	resumeDir          string
 	panel, judges      []string
 	events             bool
 }
@@ -129,8 +130,10 @@ type Run struct {
 	agents         map[string]Agent
 	order          []string // discussion order
 
-	mu    sync.Mutex
-	calls int
+	mu            sync.Mutex
+	calls         int
+	callSuccesses int
+	callFailures  int
 
 	ideas          []*Idea
 	direction      string
@@ -153,14 +156,17 @@ type Run struct {
 	results     *resultSet // -results: the only source of result numbers in an outline
 
 	// Paper mode
-	paper        *paperFiles
-	requirements string          // -requirements: the student's binding requirements
-	written      map[string]bool // files of the paper this run wrote
-	state        runState        // what -events reports
-	lastCompare  [2]float64      // the judges' mean old and new score in the last comparison
+	paper         *paperFiles
+	workingBib    string          // active BibTeX base during revisions so new entries are never lost
+	requirements  string          // -requirements: the student's binding requirements
+	repairContext []string        // upheld objections being judged in repairBest
+	written       map[string]bool // files of the paper this run wrote
+	state         runState        // what -events reports
+	lastCompare   [2]float64      // the judges' mean old and new score in the last comparison
 }
 
 func main() {
+	ensureTempDir()
 	cfg := parseFlags()
 	if cfg.events {
 		events = &emitter{w: os.Stdout}
@@ -337,11 +343,13 @@ func parseFlags() config {
 	flag.StringVar(&c.writer, "writer", "opus", "panelist who writes the proposal: astra, opus or fable")
 	flag.StringVar(&brain, "brainstormers", "astra,opus", "panelists who brainstorm (all three always judge and discuss)")
 	flag.StringVar(&c.effort, "effort", "high", "reasoning effort for all models")
-	flag.StringVar(&c.claudeBin, "claude", "claude", "path to the claude CLI")
+	flag.StringVar(&c.claudeBin, "claude", "", "path to the claude CLI (default: ~/.local/bin/claude, then PATH)")
 	flag.StringVar(&c.codexBin, "codex", "", "path to the codex CLI (default: PATH, then ~/.t3/tools/codex)")
+	flag.StringVar(&c.antigravityBin, "antigravity", "", "path to the antigravity/agy CLI (default: PATH, ~/.local/bin/agy, then ~/.t3/tools/antigravity-acp)")
 	flag.StringVar(&c.opusModel, "opus-model", "claude-opus-5-5", "model id for Opus")
 	flag.StringVar(&c.fableModel, "fable-model", "claude-fable-5-1", "model id for Fable")
 	flag.StringVar(&c.astraModel, "astra-model", "gpt-6-astra", "model id for Astra")
+	flag.StringVar(&c.neonModel, "neon-model", "gemini-4-neon", "model id for Neon (Antigravity)")
 	flag.DurationVar(&c.timeout, "timeout", 20*time.Minute, "timeout per model call")
 	flag.IntVar(&c.retries, "retries", 2, "retries per failed model call")
 	flag.BoolVar(&c.web, "web", true, "allow web search while writing and reviewing (reference checks)")
@@ -374,6 +382,7 @@ func parseFlags() config {
 	flag.StringVar(&c.template, "template", "keep", "with -paper: the document class: "+strings.Join(templateNames, ", ")+" (keep: the paper's own preamble)")
 	flag.IntVar(&c.pages, "pages", -1, "with -paper: page limit excluding references, 0 for none (default: the format's, 10 for cs264-paper)")
 	flag.StringVar(&c.requirementsPath, "requirements", "", "file with the student's requirements (venue, form, focus, ...): binding in every writing, review and judging prompt")
+	flag.StringVar(&c.resumeDir, "resume", "", "with -paper: seed ledger, lens rotation and unfixed holes from a previous run directory")
 	flag.StringVar(&panel, "panel", "astra,opus,fable", "panelists who take part, at least two")
 	flag.StringVar(&judges, "judges", "", "panelists who compare versions, 1 to 3 (default: the panel without the writer)")
 	flag.BoolVar(&c.events, "events", false, "machine-readable JSON lines on stdout (log, note, progress, file_changed, done, failed); the human log stays on stderr")
@@ -413,8 +422,14 @@ func parseFlags() config {
 			c.brainstormers = append(c.brainstormers, b)
 		}
 	}
+	if c.claudeBin == "" {
+		c.claudeBin = findClaude()
+	}
 	if c.codexBin == "" {
 		c.codexBin = findCodex()
+	}
+	if c.antigravityBin == "" {
+		c.antigravityBin = findAntigravity()
 	}
 	if c.minRounds > c.rounds {
 		c.minRounds = c.rounds
@@ -521,14 +536,24 @@ func newRun(cfg config) (*Run, error) {
 			"astra": &FakeAgent{key: "astra", display: "Astra"},
 			"opus":  &FakeAgent{key: "opus", display: "Opus"},
 			"fable": &FakeAgent{key: "fable", display: "Fable"},
+			"neon":  &FakeAgent{key: "neon", display: "Neon"},
 		}
 	} else {
 		limits := newLimitTracker(cfg.usageCeiling, r.logf)
+		limits.freeRead[providerOpenAI] = true
+		limits.onWait = func(p provider, until time.Time, _ string) {
+			if until.IsZero() {
+				r.setWaiting("")
+			} else {
+				r.setWaiting(fmt.Sprintf("%s until %s", p, until.Format("15:04")))
+			}
+		}
 		r.limits = limits
 		r.agents = map[string]Agent{
 			"astra": &CodexAgent{key: "astra", display: "Astra", bin: cfg.codexBin, model: cfg.astraModel, effort: cfg.effort, system: article.System, limits: limits},
 			"opus":  &ClaudeAgent{key: "opus", display: "Opus", bin: cfg.claudeBin, model: cfg.opusModel, effort: cfg.effort, system: article.System, limits: limits},
 			"fable": &ClaudeAgent{key: "fable", display: "Fable", bin: cfg.claudeBin, model: cfg.fableModel, effort: cfg.effort, system: article.System, limits: limits},
+			"neon":  &AntigravityAgent{key: "neon", display: "Neon", bin: cfg.antigravityBin, model: cfg.neonModel, effort: cfg.effort, system: article.System, limits: limits},
 		}
 		// Codex answers for free. Claude only reports with a call, so a reading costs a word from the smallest model.
 		limits.read[providerOpenAI] = func(ctx context.Context) error {
@@ -552,13 +577,12 @@ func newRun(cfg config) (*Run, error) {
 		}
 	}
 	r.render = retryRender(r.renderTikz)
-	r.measure = measureTeX
 	if cfg.dryRun {
 		r.render = fakeRender
 	}
 	for _, k := range append([]string{cfg.writer, cfg.drawer}, cfg.brainstormers...) {
 		if _, ok := r.agents[k]; !ok {
-			return nil, fmt.Errorf("unknown panelist %q (use astra, opus or fable)", k)
+			return nil, fmt.Errorf("unknown panelist %q (use astra, opus, fable or neon)", k)
 		}
 	}
 	if err := r.checkPanel(); err != nil {
@@ -618,10 +642,16 @@ func (r *Run) ideate(ctx context.Context) error {
 		}
 
 		r.logf("round %d: panel discussion", round)
-		transcript := r.discussion(ctx, func(a Agent, t string) string { return r.discussPrompt(a, round, t) })
+		transcript, err := r.discussion(ctx, func(a Agent, t string) string { return r.discussPrompt(a, round, t) })
+		if err != nil {
+			return err
+		}
 		r.lastTranscript = transcript
 
-		votes := r.collectVotes(ctx, "decide", func(a Agent) string { return r.decidePrompt(a, round, transcript) })
+		votes, err := r.collectVotes(ctx, "decide", func(a Agent) string { return r.decidePrompt(a, round, transcript) })
+		if err != nil {
+			return err
+		}
 		action, focus, direction := r.tally(votes, round)
 		r.saveRound(round, transcript, votes, action)
 		r.history = append(r.history, fmt.Sprintf("Round %d: %d new ideas; panel voted %s (focus: %s).", round, len(batch), action, strings.Join(focus, ", ")))
@@ -755,33 +785,56 @@ func meanExcludingSelf(i *Idea) float64 {
 	return sum / float64(n)
 }
 
+// isStopError reports whether an error should halt the loop immediately (out of time or cancelled).
+func isStopError(err error) bool {
+	return err != nil && (errors.Is(err, errOutOfTime) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+}
+
 // discussion runs r.cfg.discuss passes; each panelist sees everything said before.
-func (r *Run) discussion(ctx context.Context, prompt func(Agent, string) string) string {
+func (r *Run) discussion(ctx context.Context, prompt func(Agent, string) string) (string, error) {
 	var transcript strings.Builder
 	for pass := 0; pass < r.cfg.discuss; pass++ {
 		for _, key := range r.order {
+			if err := ctx.Err(); err != nil {
+				return strings.TrimSpace(transcript.String()), err
+			}
 			a := r.agents[key]
 			out, err := r.ask(ctx, a, "discuss", prompt(a, transcript.String()), false)
 			if err != nil {
+				if isStopError(err) {
+					return strings.TrimSpace(transcript.String()), err
+				}
 				r.logf("    warning: %s skipped the discussion: %v", key, firstLine(err.Error()))
 				continue
 			}
 			fmt.Fprintf(&transcript, "%s: %s\n\n", a.Label(), strings.TrimSpace(out))
 		}
 	}
-	return strings.TrimSpace(transcript.String())
+	return strings.TrimSpace(transcript.String()), nil
 }
 
-func (r *Run) collectVotes(ctx context.Context, task string, prompt func(Agent) string) map[string]*Vote {
+func (r *Run) collectVotes(ctx context.Context, task string, prompt func(Agent) string) (map[string]*Vote, error) {
+	if err := ctx.Err(); err != nil {
+		return map[string]*Vote{}, err
+	}
 	votes := map[string]*Vote{}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	var stopErr error
 	for _, key := range r.order {
 		wg.Add(1)
 		go func(a Agent) {
 			defer wg.Done()
 			var v Vote
 			if err := r.askJSON(ctx, a, task, prompt(a), false, &v); err != nil {
+				if isStopError(err) {
+					mu.Lock()
+					if stopErr == nil {
+						stopErr = err
+					}
+					mu.Unlock()
+					return
+				}
 				r.logf("    warning: %s did not vote: %v", a.Name(), firstLine(err.Error()))
 				return
 			}
@@ -792,7 +845,10 @@ func (r *Run) collectVotes(ctx context.Context, task string, prompt func(Agent) 
 		}(r.agents[key])
 	}
 	wg.Wait()
-	return votes
+	if stopErr != nil {
+		return votes, stopErr
+	}
+	return votes, ctx.Err()
 }
 
 // tally picks the majority action (ties -> refine), forcing "write" on the last round
@@ -883,20 +939,38 @@ func (r *Run) writeAndRevise(ctx context.Context) (*Draft, error) {
 // revisions run out. It returns the last draft and whether the panel accepted it.
 func (r *Run) reviewLoop(ctx context.Context, writer Agent, draft *Draft) (*Draft, bool, error) {
 	for rev := 0; ; rev++ {
+		if err := ctx.Err(); err != nil {
+			return draft, false, err
+		}
 		words := texWords(draft.Body)
 		r.draftCount++
 		number := r.draftCount
 		r.saveDraft(number, draft)
+		// In the improve loop, compareDrafts judges the final revised draft directly,
+		// so running a full review/discuss/vote cycle after the last revision is wasted work.
+		if r.improving && rev >= r.cfg.revisions && rev > 0 {
+			r.logf("draft %d: %d body words -> revision limit reached, sending to judges", number, words)
+			return draft, false, nil
+		}
 		r.logf("draft %d: %d body words (budget %d) -> review", number, words, r.cfg.words)
 		r.phase("Review")
 
-		reviews := r.reviews(ctx, draft.text(), words)
-		transcript := r.discussion(ctx, func(a Agent, t string) string {
+		reviews, err := r.reviews(ctx, draft.text(), words)
+		if err != nil {
+			return draft, false, err
+		}
+		transcript, err := r.discussion(ctx, func(a Agent, t string) string {
 			return r.draftDiscussPrompt(a, draft.text(), words, reviews, t, rev)
 		})
-		votes := r.collectVotes(ctx, "decide-draft", func(a Agent) string {
+		if err != nil {
+			return draft, false, err
+		}
+		votes, err := r.collectVotes(ctx, "decide-draft", func(a Agent) string {
 			return r.draftDecidePrompt(a, words, reviews, transcript)
 		})
+		if err != nil {
+			return draft, false, err
+		}
 
 		accepts := 0
 		var mustFix []string
@@ -939,6 +1013,9 @@ func (r *Run) reviewLoop(ctx context.Context, writer Agent, draft *Draft) (*Draf
 		if err != nil {
 			r.logf("    warning: revision failed, keeping previous draft: %v", firstLine(err.Error()))
 			return draft, false, err
+		}
+		if revised.Bib != "" {
+			r.workingBib = revised.Bib
 		}
 		draft = r.prepare(ctx, writer, revised)
 	}
@@ -989,6 +1066,9 @@ func (r *Run) convert(ctx context.Context, from *Draft) (*Draft, error) {
 // an overlong one and repairs LaTeX that would render wrongly.
 func (r *Run) prepare(ctx context.Context, writer Agent, d *Draft) *Draft {
 	for pass := 1; pass <= 3; pass++ {
+		if ctx.Err() != nil {
+			break
+		}
 		words := texWords(d.Body)
 		issues := append(r.draftIssues(d), r.formatProblems(d)...)
 		tooLong := r.cfg.words > 0 && float64(words) > float64(r.cfg.words)*1.1
@@ -1008,6 +1088,9 @@ func (r *Run) prepare(ctx context.Context, writer Agent, d *Draft) *Draft {
 			r.logf("    warning: %s failed: %v", task, firstLine(err.Error()))
 			break
 		}
+		if next.Bib != "" {
+			r.workingBib = next.Bib
+		}
 		d = next
 	}
 	return d
@@ -1025,6 +1108,8 @@ func reservedFigures(d *Draft, cm float64) *Draft {
 	return out
 }
 
+var appendixRe = regexp.MustCompile(`(?s)\\appendix\b.*`)
+
 // measureDraft compiles the draft with room for its figures, and for the reference list if that counts.
 func (r *Run) measureDraft(d *Draft) (pageFill, error) {
 	f := r.format()
@@ -1033,10 +1118,17 @@ func (r *Run) measureDraft(d *Draft) (pageFill, error) {
 		roomy.Body += fmt.Sprintf("\n\n\\par\\noindent\\rule{0pt}{%.0fpt}\n", float64(len(d.Papers)*f.ReferenceLines)*f.PointsPerLine)
 	}
 	if f.Paper {
-		// The page limit excludes the references.
+		// The page limit excludes the references and any appendix.
+		roomy.Body = appendixRe.ReplaceAllString(roomy.Body, "")
 		roomy.Body = referencesRe.ReplaceAllString(roomy.Body, "")
 	}
-	return r.measure(roomy.source())
+	if r.measure != nil {
+		return r.measure(roomy.source())
+	}
+	if f.Paper && strings.TrimSpace(d.Bib) != "" {
+		return measureTeXWithBib(roomy.source(), d.Bib)
+	}
+	return measureTeX(roomy.source())
 }
 
 func sameFigures(a, b *Draft) bool {
@@ -1062,6 +1154,9 @@ func (r *Run) fitPages(ctx context.Context, d *Draft) *Draft {
 	}
 	var fill pageFill
 	for pass := 1; pass <= fitPasses; pass++ {
+		if ctx.Err() != nil {
+			return d
+		}
 		var err error
 		fill, err = r.measureDraft(d)
 		if err != nil || fill.Pages == 0 {
@@ -1128,10 +1223,14 @@ func (r *Run) draftIssues(d *Draft) []string {
 	return issues
 }
 
-func (r *Run) reviews(ctx context.Context, draft string, words int) map[string]*Review {
+func (r *Run) reviews(ctx context.Context, draft string, words int) (map[string]*Review, error) {
+	if err := ctx.Err(); err != nil {
+		return map[string]*Review{}, err
+	}
 	reviews := map[string]*Review{}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	var stopErr error
 	for _, key := range r.order {
 		if key == r.cfg.writer {
 			continue
@@ -1141,6 +1240,14 @@ func (r *Run) reviews(ctx context.Context, draft string, words int) map[string]*
 			defer wg.Done()
 			var rv Review
 			if err := r.askJSON(ctx, a, "review", r.reviewPrompt(a, draft, words), r.cfg.web, &rv); err != nil {
+				if isStopError(err) {
+					mu.Lock()
+					if stopErr == nil {
+						stopErr = err
+					}
+					mu.Unlock()
+					return
+				}
 				r.logf("    warning: %s review failed: %v", a.Name(), firstLine(err.Error()))
 				return
 			}
@@ -1150,7 +1257,10 @@ func (r *Run) reviews(ctx context.Context, draft string, words int) map[string]*
 		}(r.agents[key])
 	}
 	wg.Wait()
-	return reviews
+	if stopErr != nil {
+		return reviews, stopErr
+	}
+	return reviews, ctx.Err()
 }
 
 // ---------- helpers ----------

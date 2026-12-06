@@ -1448,7 +1448,7 @@ func (r *Run) refreshResults() {
 	r.results = next
 	outlineGraphicsPaths = next.Roots
 	if r.paper != nil {
-		texSearchDirs = append([]string{filepath.Dir(r.paper.Main)}, next.Roots...)
+		r.setTexPaths(r.cfg.paperDir)
 	}
 	r.logf("results: %d files (%d figures) from %s", len(next.Files), len(next.figures()), strings.Join(r.cfg.results, ", "))
 	for _, m := range next.Missing {

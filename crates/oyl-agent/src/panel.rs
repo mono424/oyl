@@ -64,7 +64,12 @@ pub const PANEL_PHASES: [&str; 8] = [
 ];
 
 /// The panelists, as the program names them.
-const PANELISTS: [(&str, &str); 3] = [("astra", "Astra (GPT)"), ("opus", "Opus"), ("fable", "Fable")];
+const PANELISTS: [(&str, &str); 4] = [
+    ("astra", "Astra (GPT)"),
+    ("opus", "Opus"),
+    ("fable", "Fable"),
+    ("neon", "Neon (Antigravity)"),
+];
 
 /// See the module documentation.
 pub struct PanelHarness {
@@ -233,6 +238,27 @@ fn astra_available(detection: &Detection) -> bool {
         || dirs::home_dir().is_some_and(|home| home.join(".t3/tools/codex/active.json").is_file())
 }
 
+/// Whether Neon can sit on the panel: Antigravity CLI (`agy` / `antigravity`)
+/// is installed.
+fn neon_available(detection: &Detection) -> bool {
+    detection.antigravity.is_some()
+}
+
+/// How many panelists can participate with `detection`.
+fn available_panelist_count(detection: &Detection) -> usize {
+    let mut n = 0;
+    if detection.claude.is_some() {
+        n += 2; // Opus + Fable
+    }
+    if astra_available(detection) {
+        n += 1;
+    }
+    if neon_available(detection) {
+        n += 1;
+    }
+    n
+}
+
 fn option(value: &str, label: &str) -> SettingOption {
     SettingOption::new(value, label)
 }
@@ -336,6 +362,14 @@ pub(crate) fn panel_settings(astra: bool) -> Vec<HarnessSetting> {
             "true",
         ),
         setting(
+            "resume",
+            "Run",
+            "Carry over ledger",
+            "Continue lens rotation and remember earlier skeptic objections from the previous run on this paper",
+            SettingKind::Toggle,
+            "true",
+        ),
+        setting(
             "format",
             "Paper",
             "Kind",
@@ -354,6 +388,7 @@ pub(crate) fn panel_settings(astra: bool) -> Vec<HarnessSetting> {
             "The document class; anything but Keep converts the paper to it first",
             choice(&[
                 ("keep", "Keep"),
+                ("iclr", "ICLR 2027"),
                 ("article", "Article"),
                 ("twocolumn", "Two-column"),
                 ("acmart-sigplan", "ACM SIGPLAN"),
@@ -376,6 +411,7 @@ pub(crate) fn panel_settings(astra: bool) -> Vec<HarnessSetting> {
                 ("5", "5"),
                 ("6", "6"),
                 ("8", "8"),
+                ("9", "9"),
                 ("10", "10"),
                 ("12", "12"),
                 ("15", "15"),
@@ -464,12 +500,15 @@ pub(crate) struct Plan {
 }
 
 /// The program's arguments for `request`. `out` is the run folder,
-/// `requirements` the file holding the user's message (if any).
+/// `requirements` the file holding the user's message (if any), and
+/// `resume_from` an earlier run folder for the same paper to inherit ledger and
+/// lens rotation from.
 pub(crate) fn plan(
     request: &TurnRequest,
     settings: &[HarnessSetting],
     out: &Path,
     requirements: Option<&Path>,
+    resume_from: Option<&Path>,
     detection: &Detection,
 ) -> Result<Plan, String> {
     let values = &request.settings;
@@ -495,12 +534,26 @@ pub(crate) fn plan(
         panel.push(PANELISTS.iter().find(|(name, _)| *name == writer).unwrap().0);
         panel = panelists(&panel.join(","));
     }
+    if detection.claude.is_none() && (panel.contains(&"opus") || panel.contains(&"fable")) {
+        if writer == "opus" || writer == "fable" {
+            return Err(format!("{writer} writes, but Claude Code is not installed."));
+        }
+        notes.push("Opus and Fable sit out: Claude Code is not installed.".into());
+        panel.retain(|name| *name != "opus" && *name != "fable");
+    }
     if !astra_available(detection) && panel.contains(&"astra") {
         if writer == "astra" {
             return Err("Astra writes, but codex is not installed.".into());
         }
         notes.push("Astra sits out: codex is not installed.".into());
         panel.retain(|name| *name != "astra");
+    }
+    if !neon_available(detection) && panel.contains(&"neon") {
+        if writer == "neon" {
+            return Err("Neon writes, but Antigravity CLI (agy) is not installed.".into());
+        }
+        notes.push("Neon sits out: Antigravity CLI (agy) is not installed.".into());
+        panel.retain(|name| *name != "neon");
     }
     if panel.len() < 2 {
         return Err("The panel needs at least two members: pick another in Settings.".into());
@@ -576,16 +629,69 @@ pub(crate) fn plan(
     if let Some(codex) = &detection.codex {
         push("-codex", &codex.path.to_string_lossy());
     }
+    if let Some(agy) = &detection.antigravity {
+        push("-antigravity", &agy.path.to_string_lossy());
+    }
     let toggle = |id: &str| value(settings, values, id) == "true";
+    if toggle("resume")
+        && let Some(prev) = resume_from
+    {
+        push("-resume", &prev.to_string_lossy());
+    }
     if !toggle("refine") {
         args.push("-no-refine".into());
     }
     args.push(format!("-web={}", toggle("web")).into());
     if toggle("convert") {
         args.push("-convert".into());
+        notes.push("Rewrite first is on: the writer rewrites the paper before iterating (turn it off in Settings to keep the current draft).".into());
+    } else if !template.is_empty() && template != "keep" {
+        notes.push(format!("Template is set to {template}: the writer converts the paper to it first (set Template to Keep for subsequent runs)."));
     }
     args.push("-events".into());
     Ok(Plan { args, notes })
+}
+
+/// Slug of a paper folder name, matching [`run_name`].
+fn paper_slug(root: &Path) -> String {
+    let raw: String = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "paper".into())
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    raw.trim_matches('-').to_owned()
+}
+
+/// The most recent previous run folder under `runs` for the same paper, if it
+/// has a ledger or iteration records.
+fn latest_run(runs: &Path, project_root: &Path) -> Option<PathBuf> {
+    let prefix = format!("{}-", paper_slug(project_root));
+    let Ok(entries) = std::fs::read_dir(runs) else {
+        return None;
+    };
+    let mut matches: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix))
+                && (path.join("ledger.md").is_file() || path.join("iterations").is_dir())
+        })
+        .collect();
+    // Folder names end in YYYYMMDD-HHMMSS, so lexicographic order is chronological.
+    matches.sort();
+    matches.pop()
 }
 
 /// A run folder name: the paper's folder name and the time, e.g.
@@ -628,13 +734,15 @@ impl Harness for PanelHarness {
     fn info(&self) -> HarnessInfo {
         let detection = self.setup.detection();
         let astra = astra_available(&detection);
-        let (readiness, status) = match (&detection.claude, self.binary(&detection)) {
-            (None, _) => (
+        let neon = neon_available(&detection);
+        let has_claude = detection.claude.is_some();
+        let (readiness, status) = match (available_panelist_count(&detection), self.binary(&detection)) {
+            (0..=1, _) => (
                 Readiness::Unavailable,
-                "Install Claude Code (the claude command): Opus and Fable sit on the panel through it"
+                "Install Claude Code (or both Codex and Antigravity) to run the panel"
                     .to_string(),
             ),
-            (Some(_), Some(binary)) => (
+            (_, Some(binary)) => (
                 Readiness::Ready,
                 format!(
                     "panel-loop at {}{}",
@@ -642,29 +750,40 @@ impl Harness for PanelHarness {
                     if astra { "" } else { "; Astra sits out without codex" }
                 ),
             ),
-            (Some(_), None) if self.source.is_some() && self.go(&detection).is_some() => (
+            (_, None) if self.source.is_some() && self.go(&detection).is_some() => (
                 Readiness::SetsUpOnFirstUse,
                 "The first run builds the panel loop from its source".to_string(),
             ),
-            (Some(_), None) => (Readiness::Unavailable, missing_message()),
+            (_, None) => (Readiness::Unavailable, missing_message()),
         };
         let models = PANELISTS
             .iter()
-            .filter(|(name, _)| astra || *name != "astra")
+            .filter(|(name, _)| match *name {
+                "astra" => astra,
+                "neon" => neon,
+                _ => has_claude,
+            })
             .map(|(name, label)| ModelChoice {
                 id: (*name).into(),
                 label: format!("{label} writes"),
             })
             .collect();
+        let default_model = if has_claude {
+            Some("opus".into())
+        } else if astra {
+            Some("astra".into())
+        } else {
+            Some("neon".into())
+        };
         HarnessInfo {
             id: HarnessId::new(PANEL),
             name: "Panel".into(),
-            tagline: "Three models write, review, attack and judge the paper for hours; only wins are kept"
+            tagline: "Multiple models write, review, attack and judge the paper for hours; only wins are kept"
                 .into(),
             readiness,
             status,
             models,
-            default_model: Some("opus".into()),
+            default_model,
             efforts: PANEL_EFFORTS.iter().map(|effort| (*effort).into()).collect(),
             default_effort: Some(PANEL_DEFAULT_EFFORT.into()),
             capabilities: vec![Capability {
@@ -717,8 +836,8 @@ impl Harness for PanelHarness {
             build_lock: Arc::clone(&self.build_lock),
         };
         process::begin("oyl-panel-turn", move |turn| {
-            if detection.claude.is_none() {
-                turn.fail("Claude Code is not installed: the claude command was not found.");
+            if available_panelist_count(&detection) < 2 {
+                turn.fail("The panel needs at least two installed agents (Claude Code, or Codex + Antigravity).");
                 return;
             }
             if !request.project_root.is_dir() {
@@ -735,6 +854,8 @@ impl Harness for PanelHarness {
                     return;
                 }
             };
+            // Check for an earlier run before creating the new run directory.
+            let prev_run = latest_run(&runs, &request.project_root);
             let out = runs.join(run_name(&request.project_root, SystemTime::now()));
             if let Err(err) = std::fs::create_dir_all(&out) {
                 turn.fail(format!("Could not create {}: {err}", out.display()));
@@ -747,7 +868,14 @@ impl Harness for PanelHarness {
                 turn.fail(format!("Could not write {}: {err}", path.display()));
                 return;
             }
-            let plan = match plan(&request, &settings, &out, requirements.as_deref(), &detection) {
+            let plan = match plan(
+                &request,
+                &settings,
+                &out,
+                requirements.as_deref(),
+                prev_run.as_deref(),
+                &detection,
+            ) {
                 Ok(plan) => plan,
                 Err(message) => {
                     turn.fail(message);
@@ -906,6 +1034,7 @@ mod tests {
             &settings,
             Path::new("/data/run"),
             Some(Path::new("/data/run/requirements.md")),
+            Some(Path::new("/data/prev-run")),
             &detection(),
         )
         .expect("plan");
@@ -924,12 +1053,14 @@ mod tests {
         assert_eq!(flag(&args, "-usage-ceiling"), Some("95"));
         assert_eq!(flag(&args, "-words"), None, "default: the format's");
         assert_eq!(flag(&args, "-requirements"), Some("/data/run/requirements.md"));
+        assert_eq!(flag(&args, "-resume"), Some("/data/prev-run"));
         assert_eq!(flag(&args, "-claude"), Some("/bin/claude"));
         assert!(args.contains(&"-no-refine".to_string()));
         assert!(args.contains(&"-web=true".to_string()));
         assert!(args.contains(&"-events".to_string()));
         assert!(!args.contains(&"-convert".to_string()));
-        assert!(plan.notes.is_empty());
+        assert_eq!(plan.notes.len(), 1);
+        assert!(plan.notes[0].contains("acmart-sigplan"));
     }
 
     #[test]
@@ -940,7 +1071,7 @@ mod tests {
             effort: None,
             ..request(None, &[])
         };
-        let plan = plan(&request, &settings, Path::new("/o"), None, &detection()).expect("plan");
+        let plan = plan(&request, &settings, Path::new("/o"), None, None, &detection()).expect("plan");
         let args = args(&plan);
         assert_eq!(flag(&args, "-iterations"), Some("1"));
         assert_eq!(flag(&args, "-duration"), None);
@@ -957,7 +1088,7 @@ mod tests {
     fn the_writer_joins_the_panel_and_strangers_do_not_judge() {
         let settings = panel_settings(true);
         let joined = request(None, &[("panel", "astra,opus"), ("judges", "fable,opus")]);
-        let plan = plan(&joined, &settings, Path::new("/o"), None, &detection()).expect("plan");
+        let plan = plan(&joined, &settings, Path::new("/o"), None, None, &detection()).expect("plan");
         let args = args(&plan);
         assert_eq!(flag(&args, "-panel"), Some("astra,opus,fable"));
         assert_eq!(flag(&args, "-judges"), Some("opus,fable"));
@@ -968,8 +1099,32 @@ mod tests {
     }
 
     fn plan_err(request: &TurnRequest) -> String {
-        plan(request, &panel_settings(true), Path::new("/o"), None, &detection())
+        plan(request, &panel_settings(true), Path::new("/o"), None, None, &detection())
             .expect_err("refused")
+    }
+
+    #[test]
+    fn neon_joins_when_antigravity_is_detected() {
+        let settings = panel_settings(true);
+        let mut det = detection();
+        det.antigravity = tool("/usr/local/bin/agy");
+        let req = request(
+            Some(CAPABILITY_IMPROVE),
+            &[("panel", "astra,opus,neon"), ("resume", "false")],
+        );
+        let plan = plan(
+            &req,
+            &settings,
+            Path::new("/o"),
+            None,
+            Some(Path::new("/prev")),
+            &det,
+        )
+        .expect("plan");
+        let args = args(&plan);
+        assert_eq!(flag(&args, "-panel"), Some("astra,opus,fable,neon"));
+        assert_eq!(flag(&args, "-antigravity"), Some("/usr/local/bin/agy"));
+        assert_eq!(flag(&args, "-resume"), None, "resume=false disables -resume");
     }
 
     #[test]
@@ -996,7 +1151,7 @@ mod tests {
             model: Some("opus".into()),
             ..request(None, &[("panel", "astra,opus,fable")])
         };
-        let plan = plan(&request, &panel_settings(false), Path::new("/o"), None, &no_codex)
+        let plan = plan(&request, &panel_settings(false), Path::new("/o"), None, None, &no_codex)
             .expect("plan");
         assert_eq!(flag(&args(&plan), "-panel"), Some("opus,fable"));
     }

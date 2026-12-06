@@ -14,6 +14,7 @@ use oyl_model::{
 };
 
 use crate::{
+    antigravity::{AntigravityParser, user_stdin as agy_stdin},
     claude::ClaudeParser,
     codex::CodexParser,
     detect::Setup,
@@ -553,6 +554,76 @@ impl Rewriter for CodexRewriter {
         let inner = process::begin("oyl-rewrite", move |turn| {
             let mut parser = CodexParser::new(cwd, None);
             turn.run_agent(&spawn, &mut parser, "Codex");
+        })?;
+        rewrite_events(inner, request)
+    }
+}
+
+/// Rewrites with the `agy` (Antigravity) CLI in streaming JSON mode.
+pub struct AntigravityRewriter {
+    setup: Arc<Setup>,
+}
+
+impl AntigravityRewriter {
+    /// A rewriter that uses the `agy` / `antigravity` found by `setup`.
+    pub fn new(setup: Arc<Setup>) -> Self {
+        Self { setup }
+    }
+}
+
+/// The `agy` arguments of one rewrite (the prompt goes to stdin as NDJSON).
+pub(crate) fn antigravity_args(kind: RewriteKind, model: Option<&str>) -> Vec<OsString> {
+    let effort = match kind {
+        RewriteKind::Polish => "low",
+        RewriteKind::FactFix | RewriteKind::Custom => "medium",
+    };
+    let mut args: Vec<OsString> = [
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--disable-slash-commands",
+        "--effort",
+        effort,
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
+    if let Some(model) = model {
+        args.push("--model".into());
+        args.push(model.into());
+    }
+    args
+}
+
+impl Rewriter for AntigravityRewriter {
+    fn name(&self) -> String {
+        "Antigravity".into()
+    }
+
+    fn rewrite(&self, request: RewriteRequest) -> anyhow::Result<TurnHandle> {
+        if request.text.trim().is_empty() {
+            return Ok(unchanged(request.text));
+        }
+        let detection = self.setup.detection();
+        let Some(agy) = detection.antigravity.clone() else {
+            anyhow::bail!("Antigravity is not installed: the agy command was not found");
+        };
+        let model = request
+            .model
+            .clone()
+            .filter(|m| !m.is_empty() && m != crate::antigravity::DEFAULT_MODEL);
+        let cwd = scratch_dir();
+        let spawn = Spawn {
+            program: agy.path,
+            args: antigravity_args(request.kind, model.as_deref()),
+            cwd: cwd.clone(),
+            env: detection.child_env(),
+            stdin: agy_stdin(&codex_prompt(&request)),
+        };
+        let inner = process::begin("oyl-rewrite", move |turn| {
+            let mut parser = AntigravityParser::new(cwd, None);
+            turn.run_agent(&spawn, &mut parser, "Antigravity");
         })?;
         rewrite_events(inner, request)
     }

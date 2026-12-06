@@ -112,7 +112,19 @@ type runState struct {
 	wins      int // versions adopted and repairs that stood
 	upheld    int // objections upheld in this run
 	bestScore float64
+	waiting   string   // non-empty while paused for a provider usage limit
 	notes     []string // lines of the iteration running now, for its note
+}
+
+// setWaiting updates the limit-wait status shown in progress metrics.
+func (r *Run) setWaiting(msg string) {
+	r.state.mu.Lock()
+	changed := r.state.waiting != msg
+	r.state.waiting = msg
+	r.state.mu.Unlock()
+	if changed {
+		r.progress()
+	}
 }
 
 // note sends a milestone to the transcript.
@@ -173,6 +185,9 @@ func (r *Run) progress() {
 			left = 0
 		}
 		ev.Metrics = append(ev.Metrics, [2]string{"left", shortDuration(left)})
+	}
+	if s.waiting != "" {
+		ev.Metrics = append(ev.Metrics, [2]string{"waiting", s.waiting})
 	}
 	events.emit(ev)
 }

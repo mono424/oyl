@@ -502,8 +502,14 @@ var pageFillRe = regexp.MustCompile(`PAGEFILL ([\d.]+)pt ([\d.]+)pt`)
 
 // measureTeX compiles the document and measures it. Zero pages means pdflatex could not tell.
 func measureTeX(source string) (pageFill, error) {
+	return measureTeXWithBib(source, "")
+}
+
+// measureTeXWithBib compiles the document (running bibtex and a second pdflatex pass when
+// bib is non-empty and bibtex is installed) and measures its page count and last-page fill.
+func measureTeXWithBib(source, bib string) (pageFill, error) {
 	marked := strings.Replace(source, `\end{document}`, `\par\typeout{PAGEFILL \the\pagetotal\space\the\textheight}\end{document}`, 1)
-	out, err := runPDFLatex(marked, "")
+	out, err := runPDFLatexWithBib(marked, bib, "")
 	if err != nil {
 		return pageFill{}, err
 	}
@@ -518,14 +524,22 @@ func measureTeX(source string) (pageFill, error) {
 // texSearchDirs are folders pdflatex also searches: the paper's own, in paper mode.
 var texSearchDirs []string
 
+// texExtraAssets are embedded template support files (.sty, .bst) copied into the
+// temporary compile directory when a template requires them (e.g. ICLR).
+var texExtraAssets map[string]string
+
 // runPDFLatex returns pdflatex's output. No output and no error means it could not run,
 // which is not the draft's fault.
 func runPDFLatex(source, pdf string) ([]byte, error) {
+	return runPDFLatexWithBib(source, "", pdf)
+}
+
+func runPDFLatexWithBib(source, bib, pdf string) ([]byte, error) {
 	bin, err := exec.LookPath("pdflatex")
 	if err != nil {
 		return nil, nil
 	}
-	dir, err := os.MkdirTemp("", "proposal-tex-")
+	dir, err := mkdirTemp("proposal-tex-")
 	if err != nil {
 		return nil, nil
 	}
@@ -533,13 +547,32 @@ func runPDFLatex(source, pdf string) ([]byte, error) {
 	if err := os.WriteFile(filepath.Join(dir, "p.tex"), []byte(compileView(source)), 0o644); err != nil {
 		return nil, nil
 	}
-	cmd := exec.Command(bin, "-interaction=nonstopmode", "-halt-on-error", "p.tex")
-	cmd.Dir = dir
-	if len(texSearchDirs) > 0 {
-		// A paper's own files (\input, figures, classes) are found where the paper is.
-		cmd.Env = append(os.Environ(), "TEXINPUTS="+strings.Join(texSearchDirs, string(os.PathListSeparator))+string(os.PathListSeparator))
+	for name, content := range texExtraAssets {
+		_ = os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644)
 	}
-	out, runErr := cmd.CombinedOutput()
+	if strings.TrimSpace(bib) != "" {
+		bibName := "references.bib"
+		if m := bibliographyRe.FindStringSubmatch(stripComments(source)); m != nil {
+			first, _, _ := strings.Cut(m[1], ",")
+			if first = strings.TrimSpace(first); first != "" {
+				if !strings.HasSuffix(first, ".bib") {
+					first += ".bib"
+				}
+				bibName = filepath.Base(first)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(dir, bibName), []byte(bib), 0o644)
+	}
+	runOne := func() ([]byte, error) {
+		cmd := exec.Command(bin, "-interaction=nonstopmode", "-halt-on-error", "p.tex")
+		cmd.Dir = dir
+		if len(texSearchDirs) > 0 {
+			// A paper's own files (\input, figures, classes) are found where the paper is.
+			cmd.Env = append(os.Environ(), "TEXINPUTS="+strings.Join(texSearchDirs, string(os.PathListSeparator))+string(os.PathListSeparator))
+		}
+		return cmd.CombinedOutput()
+	}
+	out, runErr := runOne()
 	if runErr != nil {
 		for _, line := range strings.Split(string(out), "\n") {
 			if strings.HasPrefix(line, "!") {
@@ -548,6 +581,22 @@ func runPDFLatex(source, pdf string) ([]byte, error) {
 		}
 		// A broken or partial TeX install is not the draft's fault.
 		return nil, nil
+	}
+	// Resolve citations and cross-references when a .bib was provided.
+	if strings.TrimSpace(bib) != "" {
+		if bibtexBin, err := exec.LookPath("bibtex"); err == nil {
+			if aux, err := os.ReadFile(filepath.Join(dir, "p.aux")); err == nil && strings.Contains(string(aux), `\bibdata`) {
+				bcmd := exec.Command(bibtexBin, "p")
+				bcmd.Dir = dir
+				_ = bcmd.Run()
+				if out2, err2 := runOne(); err2 == nil {
+					out = out2
+				}
+				if out3, err3 := runOne(); err3 == nil {
+					out = out3
+				}
+			}
+		}
 	}
 	if pdf != "" {
 		if b, err := os.ReadFile(filepath.Join(dir, "p.pdf")); err == nil {
