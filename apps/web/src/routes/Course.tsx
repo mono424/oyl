@@ -8,15 +8,13 @@ import { addPdfMaterial } from '../lib/materials';
 import { type Engine, newDocument } from '../lib/docs';
 import { reindexMaterial } from '../lib/jobs';
 import { idKey, newId, whenSynced } from '../lib/ids';
-import { COURSE_COLORS, courseColor, kindColor, LANGUAGES, type CourseColor } from '../lib/palette';
+import { courseColor, kindColor } from '../lib/palette';
 import { modeLabel, viaLabel } from '../lib/modes';
 import { qCourseCalls, qDocuments, qMaterials, qMaterialsPage, qSiteList, useCourse } from '../lib/query';
 import { type SiteBundle, siteFromDrop, siteFromFiles, uploadSite } from '../lib/sites';
-import { Button, buttonClass, Field, formatDate, IconButton, inputClass, PageLoader, StatusText } from '../components/ui';
+import { Button, buttonClass, formatDate, IconButton, PageLoader, StatusText } from '../components/ui';
 import { type ListWindow, scrollParent, VirtualList } from '../components/VirtualList';
-import { Sheet } from '../components/Sheet';
 import { HeaderEndActions, HeaderTitle } from '../components/HeaderSlot';
-import { AddSourceSheet, SourceSheet, SourcesSection } from '../components/Sources';
 import { callCard, documentCard, materialCard, modeIcon, pickCards } from '../components/cards';
 import { DocumentList, documentLook, documentPath, NewDocumentButton } from '../components/DocumentList';
 import { CardBand } from '../components/CardBand';
@@ -30,7 +28,6 @@ const TABS = [
   { value: 'documents', label: 'Documents' },
   { value: 'sessions', label: 'Sessions' },
   { value: 'sites', label: 'Sites' },
-  { value: 'sources', label: 'Sources' },
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 /** The tabs listed in an order the student picks. */
@@ -97,8 +94,6 @@ export default function CoursePage() {
     localStorage.setItem(SORT_KEY, JSON.stringify(sorts()));
   };
 
-  const [addingSource, setAddingSource] = createSignal(false);
-  const [openSource, setOpenSource] = createSignal<FetcherRow | null>(null);
   const [dragging, setDragging] = createSignal(false);
   const [notice, setNotice] = createSignal<string | null>(null);
   const [siteProgress, setSiteProgress] = createSignal<string | null>(null);
@@ -214,16 +209,15 @@ export default function CoursePage() {
                 aria-hidden="true"
               />
               <EditableTitle value={c().title} label="Course name" onSave={(title) => db.update('course', c().id, { title })} />
-              <CourseSettings course={c()} />
+              <A href={`/courses/${params.courseKey}/settings`} class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-soft hover:text-fg md:h-8 md:w-8" aria-label="Course settings" title="Course settings">
+                <Ellipsis size={18} stroke-width={1.75} />
+              </A>
             </div>
           </HeaderTitle>
           <HeaderEndActions>
             <AddMaterial
               onFiles={(files) => void addFiles(files)}
-              onSource={() => {
-                showTab('sources');
-                setAddingSource(true);
-              }}
+              onSource={() => navigate(`/courses/${params.courseKey}/settings?add=source`)}
               onDocument={(engine) => void startDocument(engine)}
             />
           </HeaderEndActions>
@@ -241,14 +235,6 @@ export default function CoursePage() {
             >
               <Show when={tab() === 'overview' && c().description}>{c().description}</Show>
             </PageHero>
-
-            <Show when={addingSource()}>
-              <AddSourceSheet courseId={c().id} onClose={() => setAddingSource(false)} />
-            </Show>
-            {/* Remounted per source, so its live queries never switch in place. */}
-            <Show when={openSource()} keyed>
-              {(f) => <SourceSheet fetcher={f} onClose={() => setOpenSource(null)} />}
-            </Show>
 
             <div role="tabpanel" id="course-tab-panel" aria-labelledby={`course-tab-${tab()}`} class={`rounded-2xl ${dragging() ? 'ring-2 ring-accent/40' : ''}`}>
               <Switch
@@ -277,9 +263,6 @@ export default function CoursePage() {
                           notice={siteNotice()}
                           onFiles={(files) => void addSite(siteFromFiles(files))}
                         />
-                      </Match>
-                      <Match when={tab() === 'sources'}>
-                        <SourcesSection courseId={c().id} onOpen={setOpenSource} onAdd={() => setAddingSource(true)} />
                       </Match>
                       <Match when={tab() === 'material'}>
                         <section class="-mx-3">
@@ -414,83 +397,6 @@ function AddMaterial(props: { onFiles: (files: FileList) => void; onSource: () =
 }
 
 type CourseRow = TableModel<GetTable<typeof schema, 'course'>>;
-type FetcherRow = TableModel<GetTable<typeof schema, 'fetcher'>>;
-
-/** The ⋯ button after the course's name and the course settings dialog it opens. */
-function CourseSettings(props: { course: CourseRow }) {
-  const db = useDb<typeof schema>();
-  const navigate = useNavigate();
-  const save = (patch: Record<string, unknown>) => db.update('course', props.course.id, patch);
-  const [open, setOpen] = createSignal(false);
-
-  return (
-    <>
-      <IconButton label="Course settings" size="sm" onClick={() => setOpen(true)}>
-        <Ellipsis size={18} stroke-width={1.75} />
-      </IconButton>
-      <Show when={open()}>
-        <Sheet title="Course settings" maxWidth="28rem" onClose={() => setOpen(false)}>
-          {(close) => (
-            <div class="space-y-4">
-              <Field label="The tutor speaks">
-                <select class={inputClass} value={props.course.language} onChange={(e) => save({ language: e.currentTarget.value })}>
-                  <For each={LANGUAGES}>{(l) => <option value={l.code}>{l.label}</option>}</For>
-                </select>
-              </Field>
-              <Field label="Notes for the tutor" hint="ChatGPT follows them in every study session of this course.">
-                <textarea
-                  class={`${inputClass} min-h-24 resize-y text-[16px] sm:text-[14px]`}
-                  placeholder="e.g. The exam is oral. Push me on proofs."
-                  value={props.course.tutor_notes ?? ''}
-                  onChange={(e) => save({ tutor_notes: e.currentTarget.value.trim() || undefined })}
-                />
-              </Field>
-              <Field label="Description">
-                <textarea
-                  class={`${inputClass} min-h-16 resize-y text-[16px] sm:text-[14px]`}
-                  value={props.course.description ?? ''}
-                  onChange={(e) => save({ description: e.currentTarget.value.trim() || undefined })}
-                />
-              </Field>
-              <div>
-                <span class="mb-1.5 block text-[13px] text-muted">Color</span>
-                <div class="flex flex-wrap gap-1">
-                  <For each={Object.keys(COURSE_COLORS) as CourseColor[]}>
-                    {(key) => (
-                      <button
-                        type="button"
-                        aria-label={key}
-                        aria-pressed={props.course.color === key}
-                        onClick={() => save({ color: key })}
-                        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-                      >
-                        <span class={`h-7 w-7 rounded-full ring-offset-2 ring-offset-surface ${props.course.color === key ? 'ring-2 ring-fg' : ''}`} style={{ background: COURSE_COLORS[key] }} />
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                class="-ml-3 text-danger"
-                onClick={async () => {
-                  if (confirm(`Delete “${props.course.title}” with all its material and study sessions? This cannot be undone.`)) {
-                    close();
-                    await db.delete('course', props.course.id);
-                    navigate('/');
-                  }
-                }}
-              >
-                Delete course
-              </Button>
-            </div>
-          )}
-        </Sheet>
-      </Show>
-    </>
-  );
-}
 
 /** How a tab's list is ordered: a pill in the tab row that opens the native picker. */
 function SortPicker(props: { value: Sort; onChange: (sort: Sort) => void }) {

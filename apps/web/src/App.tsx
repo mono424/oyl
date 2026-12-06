@@ -12,6 +12,7 @@ import { TopBar } from './components/TopBar';
 import { Loader } from './components/ui';
 import Home from './routes/Home';
 import CoursePage from './routes/Course';
+import CourseSettingsPage from './routes/CourseSettings';
 import MaterialPage from './routes/Material';
 import SessionPage from './routes/Session';
 import SettingsPage from './routes/Settings';
@@ -119,6 +120,7 @@ export default function App() {
         <Router root={Layout}>
           <Route path="/" component={Home} />
           <Route path="/courses/:courseKey" component={perParam('courseKey', CoursePage)} />
+          <Route path="/courses/:courseKey/settings" component={perParam('courseKey', CourseSettingsPage)} />
           <Route path="/courses/:courseKey/materials/:materialKey" component={perParam('materialKey', MaterialPage)} />
           <Route path="/courses/:courseKey/sites/:siteKey" component={perParam('siteKey', SitePage)} />
           {/* Everything written (docs/documents.md); /papers is the address synced papers had. */}
