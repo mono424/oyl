@@ -107,12 +107,13 @@ export function DocCard(props: DocCardProps) {
       </Show>
       <A
         href={props.href}
-        class="relative z-[1] block h-[316px] overflow-hidden rounded-[10px] border border-[var(--card-edge)] bg-card px-[18px] pt-[19px] transition-colors hover:border-line-strong"
+        class="doc-page z-[1] block px-5 pt-5"
       >
         <span class="flex text-accent">{props.icon}</span>
-        <h3 class="mt-3.5 line-clamp-2 break-words text-[16px] font-medium leading-tight tracking-[-0.015em]">{props.title}</h3>
-        <p class="mt-2 truncate text-[11px] text-muted">{props.meta}</p>
-        <div class="doc-fade mt-[18px] break-words text-[10.5px] leading-normal text-muted">
+        <h3 class="mt-3.5 line-clamp-2 break-words pr-3 text-[16px] font-medium leading-tight tracking-[-0.015em]">{props.title}</h3>
+        <p class="mt-2 truncate text-[11px] text-sheet-muted">{props.meta}</p>
+        <div class="mt-3.5 h-px bg-sheet-line" aria-hidden="true" />
+        <div class="doc-fade mt-3.5 break-words text-[10.5px] leading-normal text-sheet-muted">
           <For each={props.blocks}>
             {(b) => (
               <Switch>
@@ -137,7 +138,7 @@ export function DocCard(props: DocCardProps) {
       </A>
       <Show when={stacked()}>
         <span
-          class="absolute bottom-14 right-4 z-[2] inline-flex h-[30px] items-center gap-1.5 rounded-full border border-[var(--card-edge)] bg-card pl-2.5 pr-3 text-[14px] tabular-nums shadow-card"
+          class="pointer-events-none absolute bottom-[18%] right-4 z-[2] inline-flex h-[30px] items-center gap-1.5 rounded-full bg-sheet pl-2.5 pr-3 text-[14px] text-sheet-ink tabular-nums shadow-sheet"
           title={props.countLabel}
         >
           <File size={15} stroke-width={1.6} aria-hidden="true" />

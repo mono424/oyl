@@ -61,6 +61,13 @@
   --success-soft: rgb(31 138 76 / 0.12);
   /* Paper: PDF pages and sites are always paper-white. */
   --paper: #ffffff;
+  /* A document's page on a band of cards: paper in both themes. */
+  --sheet: #ffffff;
+  --sheet-edge: #e6e6e9;
+  --sheet-ink: #1c1c1e;
+  --sheet-muted: #6e6e73;
+  --sheet-line: rgb(0 0 0 / 0.08);
+  --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 22px -14px rgb(0 0 0 / 0.22);
   --selection: rgb(239 98 35 / 0.18);
   --overlay: rgb(0 0 0 / 0.18);
   /* No heavy shadows: a hairline does the work, a shadow only lifts menus. */
@@ -102,6 +109,13 @@
   --success: #6fd29a;
   --success-soft: rgb(111 210 154 / 0.16);
   --paper: #fcfbf8;
+  /* Dimmed and warm, so a row of pages does not glare on the dark window. */
+  --sheet: #e9e7e1;
+  --sheet-edge: transparent;
+  --sheet-ink: #232220;
+  --sheet-muted: #6b6862;
+  --sheet-line: rgb(0 0 0 / 0.09);
+  --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 26px -12px rgb(0 0 0 / 0.75);
   --selection: rgb(244 122 67 / 0.3);
   --overlay: rgb(0 0 0 / 0.45);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.25);
@@ -138,9 +152,14 @@
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-sheet-ink: var(--sheet-ink);
+  --color-sheet-muted: var(--sheet-muted);
+  --color-sheet-line: var(--sheet-line);
 
   --shadow-card: var(--shadow-card);
   --shadow-raised: var(--shadow-raised);
+  --shadow-sheet: var(--shadow-sheet);
 
   /* Oyl's radii: 6 for small controls, 10 for controls and rows, 16 for surfaces. */
   --radius-md: 6px;
@@ -431,21 +450,46 @@ input, textarea { caret-color: var(--accent); }
 }
 @media (min-width: 1100px) {
   .doc-band { margin-inline: -3rem; padding: 3rem 3rem 0; }
-  .doc-band-row { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2.25rem; margin: 0; padding: 0 0 1.75rem; overflow: visible; }
+  .doc-band-row { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.375rem; margin: 0; padding: 0 0 1.75rem; overflow: visible; }
 }
 /* A card's text fades out toward its foot, like a page that goes on. */
 .doc-fade {
   -webkit-mask-image: linear-gradient(#000 38%, rgb(0 0 0 / 0.35) 70%, transparent 96%);
   mask-image: linear-gradient(#000 38%, rgb(0 0 0 / 0.35) 70%, transparent 96%);
 }
-.doc-fade h4 { margin: 0 0 0.55rem; font-size: 10.5px; font-weight: 600; color: var(--fg); }
-.doc-fade h5 { margin: 1.1rem 0 0.55rem; font-size: 10.5px; font-weight: 500; color: var(--muted); }
+.doc-fade h4 { margin: 0 0 0.55rem; font-size: 10.5px; font-weight: 600; color: var(--sheet-ink); }
+.doc-fade h5 { margin: 1.1rem 0 0.55rem; font-size: 10.5px; font-weight: 500; color: var(--sheet-muted); }
 .doc-fade p { margin: 0 0 0.85rem; }
 .doc-fade ul { margin: 0 0 0.85rem; padding-left: 0.95rem; list-style: disc; }
+/* A card is a page: US Letter proportions, paper in both themes, a lifted shadow and a folded corner. */
+.doc-page {
+  position: relative;
+  aspect-ratio: 8.5 / 11;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--sheet-ink);
+  outline: 1px solid var(--sheet-edge);
+  outline-offset: -1px;
+  box-shadow: var(--shadow-sheet);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.doc-page:hover { transform: translateY(-2px); }
+.doc-page::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 24px;
+  height: 24px;
+  background: linear-gradient(225deg, var(--band) 50%, color-mix(in srgb, var(--sheet-ink) 9%, var(--sheet)) 50%);
+  border-bottom-left-radius: 5px;
+  box-shadow: -1px 1px 2px rgb(0 0 0 / 0.14);
+}
 /* Sheets behind a card that holds more than one page. */
-.doc-sheet { position: absolute; inset: 0; border: 1px solid var(--card-edge); border-radius: 10px; background: var(--card); }
-.doc-sheet.one { transform: translate(-7px, 5px) rotate(-2.4deg); }
-.doc-sheet.two { transform: translate(6px, -4px) rotate(1.8deg); }
+.doc-sheet { position: absolute; inset: 0; border-radius: 6px; background: var(--sheet); box-shadow: var(--shadow-sheet); filter: brightness(0.96); }
+.doc-sheet.one { transform: translate(-6px, 5px) rotate(-2.2deg); }
+.doc-sheet.two { transform: translate(5px, -4px) rotate(1.6deg); }
 
 /*
  * Glass sheet: Oyl's raised glass over a dimmed page. A bottom sheet on

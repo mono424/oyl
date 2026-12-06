@@ -50,6 +50,7 @@ dark with `data-theme="dark"`.
 | `warning` (+ `_soft`) | `#9A6200` | `#F0C355` | `--warning` / `--warning-soft` | `text-warning`, `bg-warning-soft` |
 | `success` (+ `_soft`) | `#2B7A4B` | `#74D19B` | `--success` / `--success-soft` | `text-success`, `bg-success-soft` |
 | `paper` / `paper_dim` | white | `#FCFBF8`, washed | `--paper`, `.oyl-paper` (PDF pages) | `bg-paper` |
+| (web only) document card page | white | `#E9E7E1`, ink `#232220` | `--sheet`, `--sheet-ink`, `--sheet-muted`, `--sheet-line`, `--shadow-sheet`, `.doc-page` | `bg-sheet`, `text-sheet-ink`, `text-sheet-muted`, `shadow-sheet` |
 | `selection`, `caret` | accent 20% | accent 28% | `--selection`, caret = `--accent` | |
 | `radius_s` / `_m` / `_l` | 6 / 10 / 16 px | | `--radius-md` 6, `--radius-lg` and `--radius-xl` 10, `--radius-2xl` and `--radius-3xl` 16 | `rounded-md`, `rounded-lg`/`-xl`, `rounded-2xl` |
 | `ui_font` | `.SystemUIFont` | | `--font-sans`: `-apple-system, BlinkMacSystemFont, system-ui, ...` | `font-sans` |
