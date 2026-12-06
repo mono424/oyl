@@ -40,8 +40,8 @@ function Layout(props: RouteSectionProps) {
   );
 }
 
-/** Whether a key goes to text being written: a field or an editor. */
-const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || !!t.closest('input, textarea, select, [contenteditable], .cm-editor'));
+/** Whether a key goes to an editor, where ⌘B means bold. */
+const inEditor = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || !!t.closest('[contenteditable], .cm-editor'));
 
 /** Sidebar, bar and page. A page in focus (an editor) hides the sidebar. */
 function Frame(props: ParentProps) {
@@ -49,20 +49,27 @@ function Frame(props: ParentProps) {
   const focused = useFocused();
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [searching, setSearching] = createSignal(false);
-  // On wide screens the student can fold the sidebar away (remembered on this device).
+  // On wide screens the student folds the sidebar away (remembered on this device).
+  // A page in focus folds it by itself; there the toggle only peeks, until the next page.
   const [sideOpen, toggleSide] = createFold('app-sidebar');
-  const folded = () => focused() || !sideOpen();
+  const [peek, setPeek] = createSignal(false);
+  createEffect(on(() => location.pathname, () => setPeek(false)));
+  const folded = () => (focused() ? !peek() : !sideOpen());
+  const toggle = () => (focused() ? setPeek(!peek()) : toggleSide());
+  // The page column widens into the sidebar's room (.page-column in global.css).
+  createEffect(() => document.documentElement.toggleAttribute('data-side-folded', folded()));
+  onCleanup(() => document.documentElement.removeAttribute('data-side-folded'));
   createEffect(on(() => location.pathname, () => setMenuOpen(false)));
 
-  // ⌘K (Ctrl+K) searches from anywhere; ⌘B folds the sidebar, except while typing, where it stays bold.
+  // ⌘K (Ctrl+K) searches from anywhere; ⌘B folds the sidebar, except in an editor, where it makes bold.
   const onKey = (e: KeyboardEvent) => {
     if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
     if (e.key.toLowerCase() === 'k') {
       e.preventDefault();
       setSearching((v) => !v);
-    } else if (e.key.toLowerCase() === 'b' && !focused() && !typing(e.target)) {
+    } else if (e.key.toLowerCase() === 'b' && !inEditor(e.target)) {
       e.preventDefault();
-      toggleSide();
+      toggle();
     }
   };
   document.addEventListener('keydown', onKey);
@@ -86,10 +93,10 @@ function Frame(props: ParentProps) {
     <>
       {/* In focus, or folded by the student, the sidebar folds away (.side-fold), still mounted so its live queries stay. */}
       <div class={`side-fold ${folded() ? 'md:w-0 md:opacity-0' : 'md:w-[268px]'}`} inert={folded() && matchMedia('(min-width: 768px)').matches}>
-        <Sidebar open={menuOpen()} onClose={() => setMenuOpen(false)} onSearch={() => setSearching(true)} />
+        <Sidebar open={menuOpen()} onClose={() => setMenuOpen(false)} onSearch={() => setSearching(true)} onFold={toggle} />
       </div>
       <section class="oyl-pane relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TopBar menuOpen={menuOpen()} onMenu={() => setMenuOpen(!menuOpen())} sideOpen={sideOpen()} onSide={toggleSide} />
+        <TopBar menuOpen={menuOpen()} onMenu={() => setMenuOpen(!menuOpen())} folded={folded()} onUnfold={toggle} />
         <main ref={main} class="scroll-quiet relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {props.children}
         </main>

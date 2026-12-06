@@ -1,6 +1,6 @@
 import { A } from '@solidjs/router';
 import { Show } from 'solid-js';
-import { Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-solid';
+import { Menu, PanelLeftOpen, X } from 'lucide-solid';
 import { HeaderEndSlot, HeaderSlot, HeaderTitleSlot, useFocused, useHeaderTitleUsed } from './HeaderSlot';
 
 /** Oyl's mark: the glass tile with its drop (assets/logo.png). */
@@ -21,7 +21,7 @@ export function ChatGPTMark(props: { size: number; class?: string }) {
  * The bar at the top of the page's pane: the page's title (or Oyl's name),
  * its controls, and its actions at the end. On phones it opens the sidebar.
  */
-export function TopBar(props: { onMenu: () => void; menuOpen: boolean; sideOpen: boolean; onSide: () => void }) {
+export function TopBar(props: { onMenu: () => void; menuOpen: boolean; folded: boolean; onUnfold: () => void }) {
   const titled = useHeaderTitleUsed();
   const focused = useFocused();
 
@@ -39,16 +39,18 @@ export function TopBar(props: { onMenu: () => void; menuOpen: boolean; sideOpen:
         >
           {props.menuOpen ? <X size={20} stroke-width={1.75} /> : <Menu size={20} stroke-width={1.75} />}
         </button>
+      </Show>
+      {/* The sidebar folded away (by the student or a page in focus): this brings it back, on wide screens. */}
+      <Show when={props.folded}>
         <button
           type="button"
-          class="-ml-1.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-soft hover:text-fg md:inline-flex"
-          aria-label={props.sideOpen ? 'Hide sidebar' : 'Show sidebar'}
-          title={`${props.sideOpen ? 'Hide' : 'Show'} sidebar (⌘B)`}
-          aria-expanded={props.sideOpen}
+          class="focus-in -ml-1.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-soft hover:text-fg md:inline-flex"
+          aria-label="Show sidebar"
+          title="Show sidebar (⌘B)"
           aria-controls="app-navigation"
-          onClick={props.onSide}
+          onClick={props.onUnfold}
         >
-          {props.sideOpen ? <PanelLeftClose size={18} stroke-width={1.75} /> : <PanelLeftOpen size={18} stroke-width={1.75} />}
+          <PanelLeftOpen size={18} stroke-width={1.75} />
         </button>
       </Show>
       <Show when={!titled()}>

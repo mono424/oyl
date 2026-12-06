@@ -415,6 +415,8 @@ input, textarea { caret-color: var(--accent); }
  * document cards whose text fades out, and lists in two columns.
  */
 .page-column { width: 100%; max-width: 1180px; margin-inline: auto; padding: 2rem 1rem 6rem; }
+/* With the sidebar folded away the column widens into its room. */
+@media (min-width: 768px) { [data-side-folded] .page-column { max-width: 1460px; } }
 @media (min-width: 640px) { .page-column { padding: 3rem 2rem 7rem; } }
 @media (min-width: 1024px) { .page-column { padding: 4rem 3.5rem 7.5rem; } }
 @media (min-width: 1280px) { .page-column { padding: 4.5rem 6.5rem 7.5rem; } }

@@ -17,7 +17,7 @@ import {
   Plus,
   Search,
   Settings2,
-  SquarePen,
+  PanelLeftClose,
   Sun,
 } from 'lucide-solid';
 import type { GetTable, TableModel } from '@spooky-sync/client-solid';
@@ -58,7 +58,7 @@ export const attentionText = (m: { title: string; status: string }) =>
  * needs attention, the workspace and every course with what it holds. On a
  * lecture it is the way back to the course and the course's other material.
  */
-export function Sidebar(props: { open: boolean; onClose: () => void; onSearch: () => void }) {
+export function Sidebar(props: { open: boolean; onClose: () => void; onSearch: () => void; onFold: () => void }) {
   const db = useDb<typeof schema>();
   const auth = useAuth();
   const navigate = useNavigate();
@@ -113,7 +113,8 @@ export function Sidebar(props: { open: boolean; onClose: () => void; onSearch: (
         }`}
         aria-label="Navigation"
       >
-        <Workspace onSearch={props.onSearch} onNewCourse={() => setAdding(true)} />
+        {/* On phones the sidebar is a drawer: folding it closes it. */}
+        <Workspace onSearch={props.onSearch} onFold={() => (matchMedia('(min-width: 768px)').matches ? props.onFold() : props.onClose())} />
 
         <Show when={!onMaterial()} fallback={<MaterialNav />}>
           <Show when={attentionItems().length > 0}>
@@ -194,7 +195,7 @@ export function Sidebar(props: { open: boolean; onClose: () => void; onSearch: (
 }
 
 /** The account at the top: Oyl's name opens its menu, then search and a new course. */
-function Workspace(props: { onSearch: () => void; onNewCourse: () => void }) {
+function Workspace(props: { onSearch: () => void; onFold: () => void }) {
   const auth = useAuth();
   const guide = useChatGPTGuide();
   const [menu, setMenu] = createSignal(false);
@@ -221,11 +222,12 @@ function Workspace(props: { onSearch: () => void; onNewCourse: () => void }) {
         <button
           type="button"
           class="grid h-11 w-11 place-items-center rounded-[9px] border border-line bg-surface text-fg shadow-card transition-colors hover:bg-soft md:h-[34px] md:w-[34px]"
-          aria-label="New course"
-          title="New course"
-          onClick={props.onNewCourse}
+          aria-label="Hide sidebar"
+          title="Hide sidebar (⌘B)"
+          aria-controls="app-navigation"
+          onClick={props.onFold}
         >
-          <SquarePen size={17} stroke-width={1.75} />
+          <PanelLeftClose size={17} stroke-width={1.75} />
         </button>
       </div>
 
