@@ -10,8 +10,17 @@ import { DocBand, DocCard } from './page';
 export function CardBand(props: { label: string; items: CardItem[] }) {
   return (
     <DocBand label={props.label}>
-      <For each={props.items}>{(item) => <Show when={item.doc} fallback={<DocCard {...item} />}>{(doc) => <DocumentCard item={item} doc={doc()} />}</Show>}</For>
+      <For each={props.items}>{(item) => <ItemCard item={item} />}</For>
     </DocBand>
+  );
+}
+
+/** A card for any item; a document's reads its live entry file. */
+export function ItemCard(props: { item: CardItem }) {
+  return (
+    <Show when={props.item.doc} fallback={<DocCard {...props.item} />}>
+      {(doc) => <DocumentCard item={props.item} doc={doc()} />}
+    </Show>
   );
 }
 

@@ -1,23 +1,22 @@
-import { A } from '@solidjs/router';
-import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from 'solid-js';
+import { createMemo, For, type JSX, Show } from 'solid-js';
 import { useDb, useQuery } from '@spooky-sync/client-solid';
-import { FileCode2, FileText, Globe } from 'lucide-solid';
+import { Globe } from 'lucide-solid';
 import type { schema } from '../schema.gen';
 import { useAuth } from '../lib/auth';
-import { excerpt } from '../lib/excerpt';
 import { idKey } from '../lib/ids';
 import { kindColor } from '../lib/palette';
-import { modeLabel } from '../lib/modes';
 import { qCourseCalls, qDocuments, qMaterials, qSiteList } from '../lib/query';
 import { formatDate } from './ui';
-import { modeIcon } from './cards';
-import { documentLook, documentPath } from './DocumentList';
+import { type CardItem, callCard, documentCard, materialCard } from './cards';
+import { ItemCard } from './CardBand';
+import { documentLook } from './DocumentList';
 
 /*
- * A course lecture by lecture: its weeks newest first, each lecture (any
- * material) as a small page with what belongs to it beside it, the documents
- * started from it (`paper_sync.source`) and the sessions that studied it
- * (`call.material`). What belongs to no material sits under its own week.
+ * A course lecture by lecture: its weeks newest first, each on a band. A
+ * lecture (any material) leads a row of pages with what belongs to it, the
+ * documents started from it (`paper_sync.source`) and the sessions that
+ * studied it (`call.material`). Lectures with nothing yet share one row, and
+ * what belongs to no material closes its week.
  */
 
 const time = (v: unknown) => (v instanceof Date ? v : new Date(String(v ?? ''))).getTime() || 0;
@@ -31,9 +30,18 @@ function weekStart(t: number): number {
   return d.getTime();
 }
 
-type Related = { key: string; at: number; href: string; icon: JSX.Element; label: string; tag: string };
-type Lecture = { key: string; at: number; href: string; kind: string; title: string; content: string; status: string; pages?: number | null; progress?: string; related: Related[] };
-type Week = { start: number; number: number; lectures: Lecture[]; loose: Related[] };
+/** "Dec 1 to 7", or "This week" and "Last week" for the two latest. */
+function weekLabel(start: number): string {
+  const now = weekStart(Date.now());
+  if (start === now) return 'This week';
+  if (start === now - 7 * DAY) return 'Last week';
+  return `${formatDate(start)} to ${formatDate(start + 6 * DAY)}`;
+}
+
+const sizeLabel = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+type Lecture = { card: CardItem; title: string; line: string; related: CardItem[] };
+type Week = { start: number; number: number; lectures: Lecture[]; quiet: CardItem[]; loose: CardItem[] };
 
 export function CourseTimeline(props: { courseId: string; courseKey: string; empty: JSX.Element }) {
   const db = useDb<typeof schema>();
@@ -46,56 +54,47 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
   const weeks = createMemo<Week[]>(() => {
     const lectures = new Map<string, Lecture>();
     for (const m of materials.data() ?? []) {
-      const ready = m.status === 'ready' && m.chunk_count > 0;
+      const state =
+        m.status === 'failed'
+          ? 'Needs a fix'
+          : m.status !== 'ready'
+            ? 'Processing'
+            : m.chunk_count > 0
+              ? (m.learned_through ?? -1) < 0
+                ? 'Not started'
+                : `Reached ${m.learned_through + 1} of ${m.chunk_count} sections`
+              : null;
+      const card = { ...materialCard(m, `Lecture · ${formatDate(m.created_at)}`), large: true, frame: kindColor(m.kind) };
       lectures.set(String(m.id), {
-        key: String(m.id),
-        at: time(m.created_at),
-        href: `/courses/${props.courseKey}/materials/${idKey(m.id)}`,
-        kind: m.kind,
+        card,
         title: m.title,
-        content: m.content ?? '',
-        status: m.status,
-        pages: m.page_count,
-        progress: ready ? ((m.learned_through ?? -1) < 0 ? 'Not started' : `Reached ${m.learned_through + 1} of ${m.chunk_count} sections`) : undefined,
+        line: [formatDate(m.created_at), m.page_count ? `${m.page_count} pages` : null, state].filter(Boolean).join(' · '),
         related: [],
       });
     }
 
-    const loose: Related[] = [];
+    const loose: CardItem[] = [];
     for (const d of allDocs.data() ?? []) {
       if (d.deleted_at || String(d.course ?? '') !== props.courseId) continue;
-      const look = documentLook(d);
-      const item: Related = {
-        key: String(d.id),
-        at: time(d.created_at),
-        href: documentPath(d.id),
-        icon: <look.icon size={17} stroke-width={1.6} style={{ color: look.color }} />,
-        label: d.name,
-        tag: look.label === 'Homework' ? 'Homework' : 'Document',
-      };
+      const card = { ...documentCard(d, `${documentLook(d).label} · ${formatDate(d.updated_at)}`), at: time(d.created_at), large: true };
       const home = d.source ? lectures.get(String(d.source)) : undefined;
-      (home ? home.related : loose).push(item);
+      (home ? home.related : loose).push(card);
     }
     for (const c of calls.data() ?? []) {
-      const item: Related = {
-        key: String(c.id),
-        at: time(c.started_at),
-        href: `/calls/${idKey(c.id)}`,
-        icon: <span style={{ color: kindColor('session') }}>{modeIcon(c.mode, { size: 17, 'stroke-width': 1.6 })}</span>,
-        label: c.material ? modeLabel(c.mode) : `${modeLabel(c.mode)}: Whole course`,
-        tag: 'Session',
-      };
+      const card = { ...callCard(c, 'Whole course', `Session · ${formatDate(c.started_at)}`), large: true };
       const home = c.material ? lectures.get(String(c.material.id)) : undefined;
-      (home ? home.related : loose).push(item);
+      (home ? home.related : loose).push(card);
     }
     for (const s of sites.data() ?? []) {
       loose.push({
         key: String(s.id),
         at: time(s.created_at),
         href: `/courses/${props.courseKey}/sites/${idKey(s.id)}`,
-        icon: <Globe size={17} stroke-width={1.6} style={{ color: kindColor('site') }} />,
-        label: s.title,
-        tag: 'Site',
+        icon: <Globe size={21} stroke-width={1.6} />,
+        title: s.title,
+        meta: `Site · ${formatDate(s.created_at)}`,
+        blocks: [{ kind: 'p', text: s.status === 'ready' ? `${s.file_count} ${s.file_count === 1 ? 'file' : 'files'} · ${sizeLabel(s.size)}` : 'Uploading' }],
+        large: true,
       });
     }
 
@@ -103,13 +102,16 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
     const weekOf = (at: number) => {
       const start = weekStart(at);
       let w = byWeek.get(start);
-      if (!w) byWeek.set(start, (w = { start, number: 0, lectures: [], loose: [] }));
+      if (!w) byWeek.set(start, (w = { start, number: 0, lectures: [], quiet: [], loose: [] }));
       return w;
     };
     const newest = (a: { at: number }, b: { at: number }) => b.at - a.at;
     for (const l of lectures.values()) {
-      l.related.sort(newest);
-      weekOf(l.at).lectures.push(l);
+      const w = weekOf(l.card.at);
+      if (l.related.length) {
+        l.related.sort(newest);
+        w.lectures.push(l);
+      } else w.quiet.push(l.card);
     }
     for (const r of loose) weekOf(r.at).loose.push(r);
 
@@ -117,7 +119,8 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
     const first = list.at(-1)?.start ?? 0;
     for (const w of list) {
       w.number = Math.round((w.start - first) / (7 * DAY)) + 1;
-      w.lectures.sort(newest);
+      w.lectures.sort((a, b) => b.card.at - a.card.at);
+      w.quiet.sort(newest);
       w.loose.sort(newest);
     }
     return list;
@@ -125,133 +128,45 @@ export function CourseTimeline(props: { courseId: string; courseKey: string; emp
 
   const settled = () => materials.isSettled() && calls.isSettled() && sites.isSettled() && !allDocs.isLoading();
 
-  // The rail marks the week at the top of the page.
-  const [current, setCurrent] = createSignal<number | null>(null);
-  const sections = new Map<number, HTMLElement>();
-  createEffect(() => {
-    weeks();
-    const seen = new Set<number>();
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const start = Number((e.target as HTMLElement).dataset.week);
-          if (e.isIntersecting) seen.add(start);
-          else seen.delete(start);
-        }
-        if (seen.size) setCurrent(Math.max(...seen));
-      },
-      { rootMargin: '0px 0px -60% 0px' },
-    );
-    queueMicrotask(() => sections.forEach((el) => io.observe(el)));
-    onCleanup(() => io.disconnect());
-  });
-
   return (
     <Show when={weeks().length > 0} fallback={<Show when={settled()}>{props.empty}</Show>}>
-      <div class="mt-10 grid gap-9 lg:grid-cols-[180px_minmax(0,1fr)]">
-        <nav aria-label="Weeks" class="max-lg:hidden">
-          <ul class="sticky top-4 max-h-[calc(100vh-8rem)] space-y-0.5 overflow-y-auto text-[13.5px] [scrollbar-width:none]">
-            <For each={weeks()}>
-              {(w) => (
-                <li>
-                  <button
-                    type="button"
-                    class={`flex h-8 w-full items-center rounded-lg px-2.5 text-left transition-colors hover:bg-soft hover:text-fg ${
-                      (current() ?? weeks()[0]?.start) === w.start ? 'bg-soft text-fg' : 'text-muted'
-                    }`}
-                    onClick={() => sections.get(w.start)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  >
-                    Week {w.number} · {formatDate(w.start)}
-                  </button>
-                </li>
-              )}
-            </For>
-          </ul>
-        </nav>
-
-        <div class="min-w-0">
-          <For each={weeks()}>
-            {(w) => (
-              <section
-                ref={(el) => {
-                  sections.set(w.start, el);
-                  onCleanup(() => sections.delete(w.start));
-                }}
-                data-week={w.start}
-                aria-label={`Week ${w.number}`}
-                class="scroll-mt-6 border-b border-line pb-7 pt-1 last:border-0 [&+section]:mt-7"
-              >
-                <h2 class="mb-4 text-[12px] font-medium uppercase tracking-[0.08em] text-faint">
-                  Week {w.number} · {weekLabel(w.start)}
-                </h2>
-                <For each={w.lectures}>{(l) => <LectureRow lecture={l} />}</For>
-                <Show when={w.loose.length > 0}>
-                  <ul class={w.lectures.length ? 'mt-1' : ''}>
-                    <For each={w.loose}>{(r) => <RelatedRow item={r} />}</For>
-                  </ul>
+      <div class="mt-10">
+        <For each={weeks()}>
+          {(w) => (
+            <section aria-label={`Week ${w.number}`} class="[&+section]:mt-10">
+              <h2 class="mb-3 text-[12.5px] font-medium uppercase tracking-[0.08em] text-faint">
+                Week {w.number} · {weekLabel(w.start)}
+              </h2>
+              <div class="week-band">
+                <For each={w.lectures}>{(l) => <Row title={l.title} line={l.line} items={[l.card, ...l.related]} />}</For>
+                <Show when={w.quiet.length > 0}>
+                  <Row title={w.lectures.length ? 'Nothing yet' : 'Lectures'} line="Not opened or studied yet" items={w.quiet} quiet={w.lectures.length > 0} />
                 </Show>
-              </section>
-            )}
-          </For>
-        </div>
+                <Show when={w.loose.length > 0}>
+                  <Row title="Also this week" items={w.loose} quiet />
+                </Show>
+              </div>
+            </section>
+          )}
+        </For>
       </div>
     </Show>
   );
 }
 
-/** "Dec 1 to 7", or "This week" and "Last week" for the two latest. */
-function weekLabel(start: number): string {
-  const now = weekStart(Date.now());
-  if (start === now) return 'This week';
-  if (start === now - 7 * DAY) return 'Last week';
-  return `${formatDate(start)} to ${formatDate(start + 6 * DAY)}`;
-}
-
-function LectureRow(props: { lecture: Lecture }) {
-  const l = () => props.lecture;
-  const blocks = createMemo(() => excerpt(l().content, l().kind === 'tex' ? 'tex' : 'markdown').slice(0, 3));
-  const Icon = () => (l().kind === 'tex' ? <FileCode2 size={15} stroke-width={1.6} /> : <FileText size={15} stroke-width={1.6} />);
-  const state = () => (l().status === 'failed' ? 'Needs a fix' : l().status !== 'ready' ? 'Processing' : null);
+/** One lecture's row of pages under a thin heading; rows after the first get a hairline. */
+function Row(props: { title: string; line?: string; items: CardItem[]; quiet?: boolean }) {
   return (
-    <div class="mb-6 grid grid-cols-[88px_minmax(0,1fr)] items-start gap-4 sm:grid-cols-[124px_minmax(0,1fr)] sm:gap-6">
-      <A href={l().href} class="doc-page doc-page-sm block px-3 pt-3" aria-label={l().title} tabindex="-1">
-        <span class="flex" style={{ color: kindColor(l().kind) }}>
-          <Icon />
-        </span>
-        <p class="mt-2 line-clamp-3 pr-2 text-[11px] font-medium leading-tight">{l().title}</p>
-        <div class="doc-fade mt-2 break-words text-[8px] leading-normal text-sheet-muted max-sm:hidden">
-          <For each={blocks()}>{(b) => (b.kind === 'h' || b.kind === 'h2' ? <h4>{b.text}</h4> : <p>{b.text ?? b.items?.join(' · ')}</p>)}</For>
-        </div>
-      </A>
-      <div class="min-w-0">
-        <A href={l().href} class="block break-words text-[18px] font-medium leading-snug tracking-[-0.015em] hover:underline hover:decoration-line-strong hover:underline-offset-4">
-          {l().title}
-        </A>
-        <p class="mt-1 text-[13px] text-faint">
-          {[formatDate(l().at), l().pages ? `${l().pages} pages` : null, state() ?? l().progress].filter(Boolean).join(' · ')}
-        </p>
-        <Show
-          when={l().related.length > 0}
-          fallback={<p class="mt-3 text-[13.5px] text-faint">Nothing yet. Study it in ChatGPT, or open it to take notes or answer it.</p>}
-        >
-          <ul class="mt-2.5">
-            <For each={l().related}>{(r) => <RelatedRow item={r} />}</For>
-          </ul>
+    <div class="pb-7 [&+div]:border-t [&+div]:border-line [&+div]:pt-6 sm:pb-8">
+      <div class="mb-4 flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 sm:mb-5">
+        <h3 class={`min-w-0 text-[17px] font-medium tracking-[-0.01em] ${props.quiet ? 'text-muted' : ''}`}>{props.title}</h3>
+        <Show when={props.line}>
+          <span class="text-[13px] text-faint">{props.line}</span>
         </Show>
       </div>
+      <div class="grid grid-cols-2 gap-4 sm:gap-5 lg:grid-cols-3 lg:gap-[30px]">
+        <For each={props.items}>{(item) => <ItemCard item={item} />}</For>
+      </div>
     </div>
-  );
-}
-
-function RelatedRow(props: { item: Related }) {
-  return (
-    <li>
-      <A href={props.item.href} class="-ml-2 flex h-11 min-w-0 items-center gap-2.5 rounded-lg px-2 text-[15px] transition-colors hover:bg-soft md:h-9">
-        <span class="flex shrink-0">{props.item.icon}</span>
-        <span class="min-w-0 truncate">{props.item.label}</span>
-        <span class="shrink-0 rounded-full bg-soft px-2 py-0.5 text-[11.5px] text-muted max-sm:hidden">{props.item.tag}</span>
-        <span class="ml-auto shrink-0 pl-3 text-[12.5px] text-faint">{formatDate(props.item.at)}</span>
-      </A>
-    </li>
   );
 }
