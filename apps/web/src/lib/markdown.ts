@@ -16,6 +16,20 @@ const ASSET_REF = /^asset:([A-Za-z0-9_-]+)$/;
 // Images pasted into a homework answer (apps/api/src/answers.ts).
 const ANSWER_IMAGE_REF = /^answer-image:([A-Za-z0-9_-]+)$/;
 
+// Images of the document open on the page (docs/documents.md), by their path
+// in it (`images/plot-1a2b3c4d.png`): the page reads their blobs and hands
+// their object URLs here before the text shows.
+const documentImages = new Map<string, string>();
+
+/** The open document's images, path to object URL. Replaces the ones before. */
+export function setDocumentImages(images: ReadonlyMap<string, string>) {
+  documentImages.clear();
+  for (const [path, url] of images) documentImages.set(path, url);
+}
+
+/** One more image of the open document. */
+export const addDocumentImage = (path: string, url: string) => documentImages.set(path, url);
+
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'IMG') {
     const src = node.getAttribute('src') ?? '';
@@ -23,6 +37,8 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if (m) node.setAttribute('src', assetUrl(m[1]));
     const a = ANSWER_IMAGE_REF.exec(src);
     if (a) node.setAttribute('src', answerImageUrl(a[1]));
+    const own = documentImages.get(src);
+    if (own) node.setAttribute('src', own);
     node.setAttribute('loading', 'lazy');
   }
   if (node.tagName === 'A') {
@@ -92,6 +108,8 @@ export function imageSrc(src: string): string {
   if (asset) return assetUrl(asset[1]);
   const answer = ANSWER_IMAGE_REF.exec(src);
   if (answer) return answerImageUrl(answer[1]);
+  const own = documentImages.get(src);
+  if (own) return own;
   return /^https?:/i.test(src) ? src : '';
 }
 

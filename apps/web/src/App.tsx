@@ -14,18 +14,13 @@ import Home from './routes/Home';
 import CoursePage from './routes/Course';
 import MaterialPage from './routes/Material';
 import SessionPage from './routes/Session';
-import SessionsPage from './routes/Sessions';
 import SettingsPage from './routes/Settings';
 import ConnectPage from './routes/Connect';
-import HomeworkPage from './routes/Homework';
+import DocumentsPage from './routes/Documents';
 
-// three.js is large: the graph view loads it when opened.
-const GraphPage = lazy(() => import('./routes/Graph'));
-// So is CodeMirror, which a document's citations need from the start.
+// CodeMirror is large: the editor loads it when a document opens.
 const DocumentPage = lazy(() => import('./routes/Document'));
 const SitePage = lazy(() => import('./routes/Site'));
-const CloudPapersPage = lazy(() => import('./routes/CloudPapers'));
-const CloudPaperPage = lazy(() => import('./routes/CloudPaper'));
 
 /** The app window: the sidebar on the gray, the page in its pane beside it. */
 function Layout(props: RouteSectionProps) {
@@ -43,7 +38,7 @@ function Layout(props: RouteSectionProps) {
   );
 }
 
-/** Sidebar, bar and page. A page in focus (an editor, the graph) hides the sidebar. */
+/** Sidebar, bar and page. A page in focus (an editor) hides the sidebar. */
 function Frame(props: ParentProps) {
   const location = useLocation();
   const focused = useFocused();
@@ -124,17 +119,14 @@ export default function App() {
         <Router root={Layout}>
           <Route path="/" component={Home} />
           <Route path="/courses/:courseKey" component={perParam('courseKey', CoursePage)} />
-          <Route path="/courses/:courseKey/graph" component={perParam('courseKey', GraphPage)} />
           <Route path="/courses/:courseKey/materials/:materialKey" component={perParam('materialKey', MaterialPage)} />
-          <Route path="/courses/:courseKey/homework/:homeworkKey" component={perParam('homeworkKey', HomeworkPage)} />
-          <Route path="/courses/:courseKey/documents/:documentKey" component={perParam('documentKey', DocumentPage)} />
           <Route path="/courses/:courseKey/sites/:siteKey" component={perParam('siteKey', SitePage)} />
-          {/* Study sessions live in the `call` table; links from ChatGPT use these paths. */}
-          <Route path="/calls" component={SessionsPage} />
+          {/* Everything written (docs/documents.md); /papers is the address synced papers had. */}
+          <Route path={['/documents', '/papers']} component={DocumentsPage} />
+          <Route path="/documents/:docKey" component={perParam('docKey', DocumentPage)} />
+          <Route path="/papers/:paperKey" component={perParam('paperKey', DocumentPage)} />
+          {/* Study sessions live in the `call` table; links from ChatGPT use this path. */}
           <Route path="/calls/:callKey" component={perParam('callKey', SessionPage)} />
-          {/* Papers synced from Oyl on the Mac (docs/sync-protocol.md). */}
-          <Route path="/papers" component={CloudPapersPage} />
-          <Route path="/papers/:paperKey" component={perParam('paperKey', CloudPaperPage)} />
           <Route path="/settings" component={SettingsPage} />
           <Route path="/connect" component={ConnectPage} />
         </Router>

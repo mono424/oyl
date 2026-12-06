@@ -30,7 +30,7 @@ in each page's `<head>` sets it before the first paint from the stored choice
 (`localStorage["oyl:appearance"]`: `light`, `dark`, or absent for the system's).
 The web app's toggle (sun / moon in the top bar, and Settings, Appearance) and
 the landing page's toggle flip it, like the desktop app's. A subtree can force
-dark with `data-theme="dark"` (the knowledge graph's scene does).
+dark with `data-theme="dark"`.
 
 ## Tokens
 
@@ -63,10 +63,8 @@ Where a browser has no desktop to blur, the window sits on `--canvas` (a
 warm off-white or near-black) with a faint slate-indigo light (`--glow`) behind it,
 so the glass still reads as glass.
 
-The knowledge graph is drawn by WebGL, which cannot read CSS variables: its
-scene carries the dark tokens as values (`apps/web/src/routes/Graph.tsx`).
-Course colors (`apps/web/src/lib/palette.ts`) are muted, dusty tones that do
-not compete with the accent.
+Course colors (`apps/web/src/lib/palette.ts`) are clear tones on the folder
+icons; the web's kinds of documents take their colors from the same palette.
 
 ## Logo and icons
 

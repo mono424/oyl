@@ -286,86 +286,42 @@ stack (`OYL_LIVE_ENDPOINT` and `OYL_LIVE_API`).
 `apps/api/test/sync.test.ts` covers every endpoint; its database half runs with
 `OYL_TEST_SURREAL=1` against the local SurrealDB, like the other tests.
 
-## Homework
+## Documents
 
-**Answer** on any material opens a homework document for it (`homework`
-and one `answer` row per part). `shared/homework.ts` splits the sheet into
-parts: questions ("Question 2", "Problem 3", a numbered heading), lettered
-parts ("Part (b)", "(c)") and roman sub-parts ("(ii)"), with points, page and
-the introduction each part builds on. The app creates the rows itself.
+Everything the student writes is a document ([documents.md](documents.md)): a
+synced paper (`paper_sync`, see Paper sync) with its files, revisions and
+live text. Notes are Markdown (`main.md`), papers LaTeX (`main.tex`) or Typst
+(`main.typ`), each with its `references.bib` and `images/`. **Answer this
+sheet** on a material starts homework: Markdown whose `main.md` opens each
+part's answer with a marker line (`<!-- part 1.b -->`) and whose `parts.json`
+holds what `shared/homework.ts` read off the sheet for each part. The
+document page (`apps/web/src/routes/Document.tsx`) shows the part under the
+cursor beside it: for a PDF sheet a crop of the page, located from its text
+layer (`apps/web/src/lib/sheet-regions.ts`), otherwise the part's text.
 
-The homework page (`apps/web/src/routes/Homework.tsx`) is one document of
-answers with quiet margin labels per part. The exercise of the active part
-shows beside it (on phones, pinned above the keyboard): for a PDF sheet a crop
-of the page itself, located once from the text layer
-(`apps/web/src/lib/sheet-regions.ts`) and saved as `answer.region`; otherwise
-the part's text. Answers are Markdown with KaTeX math, saved as you type;
-images (pasted, dropped onto a part, or picked with the Image button, which
-offers the camera on phones) go to the `materials` bucket through
-`/api/answers/:id/images` and are served at `/answer-images/:id`. The browser
-re-encodes a type the API does not keep (HEIC in Safari) or a photo over
-10 MB as a JPEG first (`apps/web/src/lib/images.ts`). Export PDF prints the answers in sheet
-order. ChatGPT reads homework through the `get_homework` MCP tool.
+The web, the Mac and ChatGPT write the same live text. The API writes it
+through Loro (`apps/api/src/live-text.ts`): it rebuilds a file's document from
+the published snapshot and the log, adds the seed as every client does, and
+writes its change as a log row of one peer, then keeps it as a revision by
+`agent`. The MCP tools (`get_document`, `write_document`, `write_answers`,
+...) are in `apps/api/src/writing.ts`.
+
+Documents and homework from before (`document`, `homework`, `answer`,
+`paper`, `document_version`) move into documents through the
+`documents-migrate` schedule (`apps/api/src/migrate-documents.ts`), a few a
+run. Once none are left, a later migration drops those tables.
 
 ## LaTeX material
 
 A material of kind `tex` keeps its LaTeX source as written (upload a `.tex`
 file, import one from a source, or `add_material` with `format: latex`). The
-app shows it rendered and edits it in a LaTeX editor (CodeMirror, with a live
-preview, `apps/web/src/components/TexEditor.tsx`). Everything else reads its
+app shows it rendered and edits its source as text. Everything else reads its
 Markdown: `shared/latex.ts` converts sections, lists, theorem-like
 environments, tables and verbatim, keeps every kind of math as LaTeX, and
 turns `\newcommand`s into KaTeX macros. The search index, the tutor's
 sections and the lecture place all use that conversion (`lectureMarkdown` in
 `shared/lecture.ts`), on the server and in the browser alike. Math in every
 material and recap renders with KaTeX (`apps/web/src/lib/markdown.ts`).
-
-## Images in LaTeX documents
-
-An image pasted, dropped or picked in a LaTeX document is stored like one in a
-Markdown document (`/api/documents/:id/images`) and written into the source as
-`\includegraphics[width=\linewidth]{answer-image:<key>}`, which `shared/latex.ts`
-renders. TeX cannot open that path, so the LaTeX source of a document with images
-downloads as a `.zip`: the `.tex` pointing at `images/<key>.png` or `.jpg`, the
-images (GIF and WebP redrawn as PNG for pdfLaTeX), and `graphicx` loaded if the
-source does not load it. LaTeX materials have no image upload.
-
-Over MCP a document's images read as their addresses, `\includegraphics{<api>/answer-images/<key>}`
-or `![](<api>/answer-images/<key>)`, and go back to `answer-image:<key>` on every
-write (`imagesOutside` and `imagesInside` in `apps/api/src/answers.ts`).
-`add_document_image` stores a new one from an https URL or base64 and answers
-the line to write with `edit_document` or `write_document`.
-
-## Document versions
-
-Every change to a document's text is kept, however it was written: the
-`document_versions` event in [`schema.surql`](../schema/src/schema.surql) runs
-inside the write, so the web app, the MCP tools and anything else get versions
-without doing anything. It tells the writer by `$access`: the student's session,
-an AI client's, or the API's own database user.
-
-`document_version` holds one synced row per version, for the list in the app.
-`document_delta` (`@nosync`) holds what rebuilds it: hunks `{ at, len, old }`
-running backwards from the current text, a full copy every 50 versions, and the
-SHA-256 of the version's text, checked after rebuilding. The API rebuilds a
-version in the database, whose offsets count code points (`rebuildVersion` in
-`apps/api/src/documents.ts`). One write is one hunk, the stretch between what
-stayed the same at both ends, so a write that changes two far-apart places in one
-go stores the text between them too; the student's saves in one sitting are
-separate writes, so they stay separate hunks.
-
-The student's saves extend the latest version until they pause for 5 minutes, or
-for 30 minutes in all. A change of 500 characters or more at once starts a new one,
-so that what was there before stays one click away. Each write of an AI client is
-a version of its own. A document from before versions gets what it held as version
-1 with its next change. Going back (`restoreVersion`) writes the old text and format
-as a new version; the paper list is not versioned.
-
-The event must not fail, because that fails the write. Don't use `value::patch`
-for this: text holding `@@` makes it fail or silently return the wrong text. Don't
-use `RETURN` in the event either: where it ends in a nested block differs between
-SurrealDB 3 (`spky dev`) and 4 (the deployment). `document-versions.test.ts` covers
-both when run against each.
 
 ## Sources (bCourses and course websites)
 

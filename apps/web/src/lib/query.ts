@@ -55,39 +55,6 @@ export const qMaterialsPage = (db: Db, courseId: string, page: number, size: num
 
 export const qMaterial = (db: Db, materialId: string) => db.query('material').where({ id: materialId }).build();
 
-/** A course's homework, newest first. */
-export const qHomeworkList = (db: Db, courseId: string) =>
-  db.query('homework').where({ course: courseId }).orderBy('updated_at', 'desc').build();
-
-export const qHomework = (db: Db, homeworkId: string) => db.query('homework').where({ id: homeworkId }).build();
-
-/** The homework answering one sheet, if the student started it. */
-export const qSheetHomework = (db: Db, sheetId: string) => db.query('homework').where({ sheet: sheetId }).limit(1).build();
-
-/** The parts of a homework with their answers, in sheet order. */
-export const qAnswers = (db: Db, homeworkId: string) =>
-  db.query('answer').where({ homework: homeworkId }).orderBy('position', 'asc').build();
-
-/** A course's documents (free writing: a proposal, an essay), newest first. */
-export const qDocumentList = (db: Db, courseId: string) =>
-  db.query('document').where({ course: courseId }).orderBy('updated_at', 'desc').build();
-
-export const qDocument = (db: Db, documentId: string) => db.query('document').where({ id: documentId }).build();
-
-/** The document started from a material, if the student started one. */
-export const qSourceDocument = (db: Db, materialId: string) => db.query('document').where({ source: materialId }).limit(1).build();
-
-/** The papers a document draws on, in the order they were added. */
-export const qPapers = (db: Db, documentId: string) =>
-  db.query('paper').where({ document: documentId }).orderBy('created_at', 'asc').orderBy('id', 'asc').build();
-
-/**
- * A document's versions, newest first: who wrote what and when. Their text is
- * not synced, the API rebuilds it from its changesets (lib/api.ts documentVersion).
- */
-export const qDocumentVersions = (db: Db, documentId: string) =>
-  db.query('document_version').where({ document: documentId }).orderBy('n', 'desc').limit(500).build();
-
 /** A course's uploaded static sites, newest first. */
 export const qSiteList = (db: Db, courseId: string) =>
   db.query('site').where({ course: courseId }).orderBy('created_at', 'desc').build();
@@ -120,22 +87,22 @@ export const qApiKeys = (db: Db, userId: string) =>
   db.query('api_key').where({ owner: userId }).orderBy('created_at', 'desc').build();
 
 /**
- * Papers the desktop app synced to the account (docs/sync-protocol.md), the
- * latest change first. Papers removed from the cloud are in it too, with
- * `deleted_at` set: the pages leave them out.
+ * The user's documents (docs/documents.md): synced papers, the latest change
+ * first. Removed ones are in it too, with `deleted_at` set: the pages leave
+ * them out.
  */
-export const qCloudPapers = (db: Db, userId: string) =>
+export const qDocuments = (db: Db, userId: string) =>
   db.query('paper_sync').where({ owner: userId }).orderBy('updated_at', 'desc').build();
 
 /**
- * One synced paper, picked from the user's list (like `useCourse`), so the
- * paper page registers no by-id query that could switch in place.
+ * One document, picked from the user's list (like `useCourse`), so the
+ * document page registers no by-id query that could switch in place.
  */
-export function useCloudPaper(db: Db, userId: () => string | null | undefined, paperId: () => string | null | undefined) {
-  const papers = useQuery(() => (userId() ? qCloudPapers(db, userId()!) : null));
+export function useDocument(db: Db, userId: () => string | null | undefined, documentId: () => string | null | undefined) {
+  const papers = useQuery(() => (userId() ? qDocuments(db, userId()!) : null));
   return {
     data: () => {
-      const id = paperId();
+      const id = documentId();
       return id ? papers.data()?.find((p) => String(p.id) === id) : undefined;
     },
     isLoading: () => papers.isLoading(),
@@ -143,13 +110,13 @@ export function useCloudPaper(db: Db, userId: () => string | null | undefined, p
 }
 
 /**
- * A synced paper's live text files (lib/paper-live.ts): their seed and the
- * text the sync node last folded, which trails the live edits by seconds.
+ * A document's live text files (lib/paper-live.ts): their seed and the text
+ * the sync node last folded, which trails the live edits by seconds.
  */
 export const qPaperFiles = (db: Db, paperId: string) => db.query('paper_file').where({ paper: paperId }).orderBy('path', 'asc').build();
 
 /**
- * A synced paper's latest revisions, newest first, each with its file map
+ * A document's latest revisions, newest first, each with its file map
  * (`files`, JSON of path to { sha256, size }). The bytes come from the API
  * (lib/api.ts syncBlob).
  */
@@ -169,9 +136,6 @@ export const qAttention = (db: Db, userId: string) =>
 export const qRecentCalls = (db: Db, userId: string, limit = 8) =>
   db.query('call').where({ owner: userId }).related('course').related('material').orderBy('started_at', 'desc').limit(limit).build();
 
-/** The latest-changed documents across all courses: cards on the home page. */
-export const qRecentDocuments = (db: Db, userId: string, limit = 2) =>
-  db.query('document').where({ owner: userId }).orderBy('updated_at', 'desc').limit(limit).build();
 
 /** The latest-changed lectures that are ready, across all courses: cards on the home page. */
 export const qRecentMaterials = (db: Db, userId: string, limit = 2) =>

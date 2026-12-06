@@ -16,6 +16,7 @@
     "@spooky-sync/backend": "file:../../vendor/spooky-sync-backend-0.0.1-canary.366.tgz",
     "fast-png": "^8.0.0",
     "hono": "^4.13.13",
+    "loro-crdt": "1.11.0",
     "unpdf": "^1.9.1",
     "zod": "^4.6.7"
   },

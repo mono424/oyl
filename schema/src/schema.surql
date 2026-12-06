@@ -196,6 +196,7 @@ DEFINE EVENT OVERWRITE material_deleted ON TABLE material WHEN $event = "DELETE"
   UPDATE homework SET sheet = NONE WHERE sheet = $before.id;
   UPDATE paper SET material = NONE WHERE material = $before.id;
   UPDATE document SET source = NONE WHERE source = $before.id;
+  UPDATE paper_sync SET source = NONE WHERE source = $before.id;
   DELETE chunk WHERE material = $before.id;
   DELETE asset WHERE material = $before.id;
   DELETE source_part WHERE material = $before.id;
@@ -736,7 +737,7 @@ DEFINE TABLE OVERWRITE paper_sync SCHEMAFULL
 DEFINE FIELD OVERWRITE owner ON TABLE paper_sync TYPE record<user> READONLY; -- @parent
 DEFINE FIELD OVERWRITE name ON TABLE paper_sync TYPE string ASSERT string::len($value) > 0;
 DEFINE FIELD OVERWRITE engine ON TABLE paper_sync TYPE string
-  ASSERT $value IN ['typst', 'latex'];
+  ASSERT $value IN ['typst', 'latex', 'markdown'];
 -- The entry file, relative to the paper folder ("main.typ").
 DEFINE FIELD OVERWRITE main ON TABLE paper_sync TYPE string ASSERT string::len($value) > 0;
 -- The latest revision. NONE until the first commit.
@@ -750,6 +751,12 @@ DEFINE FIELD OVERWRITE deleted_at ON TABLE paper_sync TYPE option<datetime>;
 -- The course the paper is filed under on the web, set through the API
 -- (PATCH /api/sync/papers/:id). NONE = not filed under a course yet.
 DEFINE FIELD OVERWRITE course ON TABLE paper_sync TYPE option<record<course>>;
+-- How the web shows it (docs/documents.md): `homework` beside its exercise
+-- sheet, else (NONE or `document`) by its engine.
+DEFINE FIELD OVERWRITE kind ON TABLE paper_sync TYPE option<string>
+  ASSERT $value = NONE OR $value IN ['document', 'homework'];
+-- The material it was started from; for homework, the exercise sheet.
+DEFINE FIELD OVERWRITE source ON TABLE paper_sync TYPE option<record<material>>;
 
 DEFINE INDEX OVERWRITE paper_sync_owner ON TABLE paper_sync FIELDS owner;
 

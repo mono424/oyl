@@ -1,4 +1,3 @@
-import { prepareImage } from './images';
 import type { Db } from './query';
 
 /**
@@ -140,20 +139,6 @@ export function fetchPdf(db: Db, materialId: string, size: number | null | undef
   return load;
 }
 
-export interface SearchHit {
-  material: string;
-  materialTitle: string;
-  materialKind: 'text' | 'markdown' | 'pdf' | 'tex';
-  position: number;
-  rev: number;
-  heading: string | null;
-  text: string;
-  /** PDF pages the passage comes from; null for typed and Markdown material. */
-  page: number | null;
-  pageEnd: number | null;
-  score: number;
-}
-
 /** The app path of a material, opening a PDF at `page`. */
 export const materialPath = (courseId: string, materialId: string, page?: number | null) =>
   `/courses/${courseId.slice(courseId.indexOf(':') + 1)}/materials/${materialId.slice(materialId.indexOf(':') + 1)}${page ? `?page=${page}` : ''}`;
@@ -161,47 +146,6 @@ export const materialPath = (courseId: string, materialId: string, page?: number
 /** "p. 12" or "pp. 12-13" for a cited passage, or null without pages. */
 export const pageLabel = (page?: number | null, pageEnd?: number | null) =>
   page ? (pageEnd && pageEnd !== page ? `pp. ${page}-${pageEnd}` : `p. ${page}`) : null;
-
-export const searchCourse = (db: Db, courseId: string, query: string) =>
-  api<{ hits: SearchHit[] }>(db, `/api/courses/${encodeURIComponent(courseId)}/search`, {
-    method: 'POST',
-    body: JSON.stringify({ query }),
-  });
-
-export type ConceptLevel = 'unseen' | 'introduced' | 'struggling' | 'shaky' | 'solid' | 'mastered';
-
-export interface GraphConcept {
-  id: string;
-  name: string;
-  summary: string | null;
-  level: ConceptLevel;
-  score: number | null;
-  checks: number;
-  /** Background knowledge the lectures assume but do not teach. */
-  prior: boolean;
-  /** The broader concept this one is a part of. */
-  parent: string | null;
-  /** The lecture that teaches it, and where (1-based sections). */
-  lecture: string | null;
-  sections: number[];
-  /** Within the student's place in the lecture. */
-  reached: boolean;
-  review_due: boolean;
-  last_checked_at: string | null;
-  misconceptions: string[];
-  gaps: string[];
-}
-
-export interface CourseGraph {
-  lectures: { id: string; title: string }[];
-  concepts: GraphConcept[];
-  /** `to` is a foundation of `from`. */
-  requires: { from: string; to: string }[];
-}
-
-/** The course's concept map with what the student understood (concept, requires). */
-export const fetchCourseGraph = (db: Db, courseId: string) =>
-  api<CourseGraph>(db, `/api/courses/${encodeURIComponent(courseId)}/graph`);
 
 // ── Sources (apps/api/src/fetch) ──────────────────────────────────────────
 
@@ -259,55 +203,6 @@ export const updateSource = (
 /** The hockeymask mapping a source runs: its own, or the template for its settings. */
 export const sourceMapping = (db: Db, fetcherId: string) =>
   api<{ custom: boolean; mapping: unknown }>(db, `/api/fetchers/${encodeURIComponent(fetcherId)}/mapping`);
-
-// ── Homework ──────────────────────────────────────────────────────────────
-
-// The editor shows an upload until it ends, so one that hangs must end too.
-const IMAGE_UPLOAD_MS = 120_000;
-
-async function uploadImage(db: Db, path: string, file: Blob) {
-  const image = await prepareImage(file);
-  try {
-    return await api<{ id: string }>(db, path, {
-      method: 'POST',
-      headers: { 'content-type': image.type || 'application/octet-stream' },
-      body: image,
-      signal: AbortSignal.timeout(IMAGE_UPLOAD_MS),
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'TimeoutError') throw new ApiError('The image took too long to upload. Try again.', 504);
-    throw err;
-  }
-}
-
-/** Stores an image added to an answer; the answer refers to it as `answer-image:<key>`. */
-export const uploadAnswerImage = (db: Db, answerId: string, file: Blob) => uploadImage(db, `/api/answers/${encodeURIComponent(answerId)}/images`, file);
-
-/** Stores an image added to a document; the text refers to it as `answer-image:<key>`. */
-export const uploadDocumentImage = (db: Db, documentId: string, file: Blob) => uploadImage(db, `/api/documents/${encodeURIComponent(documentId)}/images`, file);
-
-export interface DocumentVersion {
-  n: number;
-  author: 'student' | 'assistant' | 'system';
-  format: string;
-  restored_from?: number | null;
-  updated_at: string;
-  content: string;
-  /** The text of the version before it, to compare. */
-  previous: string;
-}
-
-/** A version of a document, with its text as it was. */
-export const documentVersion = (db: Db, documentId: string, n: number) =>
-  api<DocumentVersion>(db, `/api/documents/${encodeURIComponent(documentId)}/versions/${n}`);
-
-/** A document's text as the database holds it right now. */
-export const documentText = (db: Db, documentId: string) =>
-  api<{ content: string }>(db, `/api/documents/${encodeURIComponent(documentId)}/text`);
-
-/** Goes back to a version, as a new version. Save the editor's text first: see whenSynced. */
-export const restoreDocumentVersion = (db: Db, documentId: string, n: number) =>
-  api<{ status: 'restored' | 'unchanged'; version: number }>(db, `/api/documents/${encodeURIComponent(documentId)}/versions/${n}/restore`, { method: 'POST' });
 
 // ── Sites (apps/api/src/sites.ts) ─────────────────────────────────────────
 
@@ -391,16 +286,42 @@ export type CommitAnswer =
  * Makes a new revision of a synced paper (author `web`) on `parent`, which must
  * be its head: the desktop pulls it like any other. The blobs must be stored.
  */
-/** Files a synced paper under one of the user's courses, or with `null` under none. */
-export async function setPaperCourse(db: Db, paperId: string, course: string | null): Promise<void> {
-  const res = await syncRequest(db, `/papers/${encodeURIComponent(paperId)}`, {
+/** A document (a synced paper) as the API answers it (docs/sync-protocol.md). */
+export interface DocumentAnswer {
+  id: string;
+  name: string;
+  engine: 'typst' | 'latex' | 'markdown';
+  main: string;
+  head: string | null;
+  kind: 'document' | 'homework';
+  course: string | null;
+  source: string | null;
+}
+
+/**
+ * Makes a document whole (docs/documents.md): filed under `course`, started
+ * from `source`, its `files` (`{ path: text }`) the first revision and live.
+ */
+export async function createDocument(
+  db: Db,
+  body: { name: string; engine: DocumentAnswer['engine']; main: string; kind?: DocumentAnswer['kind']; course?: string | null; source?: string | null; files: Record<string, string> },
+): Promise<DocumentAnswer> {
+  const res = await syncRequest(db, '/papers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw await syncFailure(res);
+  return (await res.json()) as DocumentAnswer;
+}
+
+/** Renames a document, files it under a course (`null`: none), or removes it (`deleted`). */
+export async function updateDocument(db: Db, id: string, patch: { name?: string; course?: string | null; deleted?: boolean }): Promise<void> {
+  const res = await syncRequest(db, `/papers/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ course }),
+    body: JSON.stringify(patch),
   });
   if (!res.ok) throw await syncFailure(res);
 }
 
+/** Records a new revision of a synced paper on `parent`, the head it was made on. */
 export async function commitPaperRevision(db: Db, paperId: string, body: { parent: string | null; files: SyncFiles; message?: string }): Promise<CommitAnswer> {
   const res = await syncRequest(db, `/papers/${encodeURIComponent(paperId)}/revisions`, {
     method: 'POST',

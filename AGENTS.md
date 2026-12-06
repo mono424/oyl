@@ -51,11 +51,11 @@ a token in all three places. No color literals in components: the app reads
 - `-- @crdt` makes a field unwritable by record users after `CREATE`: its generated
   `VALUE` guard keeps the old value, and `UPDATE` still returns the row. Annotate a
   field only together with the web editor and API writing through its edit log.
-- Document versions are written by the `document_versions` event, inside every
-  write of `document.content`, so writers do nothing for them. An error in that
-  event fails the save, so no `value::patch` and no `RETURN` in it; run
-  `apps/api/test/document-versions.test.ts` against SurrealDB 3 and 4 after changing
-  it (docs/setup.md, Document versions).
+- Everything the student writes is a document (docs/documents.md): a
+  `paper_sync` row with files, revisions and live `paper_file` text. Keep the
+  `paper_sync`, `paper_revision`, `paper_file` names, the `paper_sync:k<32 hex>`
+  ids and the seed formula: shipped Mac builds depend on them. The API writes
+  live text only through `apps/api/src/live-text.ts`, one peer per log row.
 - Record ids minted by the app start with a letter and have no dashes
   (`newId` in `apps/web/src/lib/ids.ts`, `k<uuid hex>` in the Worker), so they
   never need ⟨⟩ quoting.

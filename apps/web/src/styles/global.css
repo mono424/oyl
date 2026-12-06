@@ -16,7 +16,7 @@
  *
  * Light or dark is `data-theme` on <html>, set before the first paint
  * (index.html) and by the toggle (src/lib/theme.ts). A subtree can force
- * dark with data-theme="dark" (the knowledge graph's scene).
+ * dark with data-theme="dark".
  */
 :root {
   /* Window: the gray chrome the sidebar sits on, and the page's pane. */
@@ -66,8 +66,6 @@
   /* No heavy shadows: a hairline does the work, a shadow only lifts menus. */
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.035);
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.05), 0 16px 40px -18px rgb(0 0 0 / 0.24);
-  /* The knowledge graph's scene, always dark. */
-  --scene: #111114;
   color-scheme: light;
 }
 
@@ -140,7 +138,6 @@
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-paper: var(--paper);
-  --color-scene: var(--scene);
 
   --shadow-card: var(--shadow-card);
   --shadow-raised: var(--shadow-raised);
@@ -683,6 +680,12 @@ html:has(.glass-sheet[open]) { overflow: hidden; }
 .answer-editor .cm-editor .cm-tooltip { border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--fg); box-shadow: var(--shadow-raised); }
 .answer-editor .cm-md-math-tip { padding: 0.35rem 0.6rem; font-size: 15px; }
 .answer-editor .cm-editor .cm-tooltip-arrow { display: none; }
+
+/* Homework's part headings (components/LiveEditor.tsx): what each marker line opens. */
+.answer-editor .cm-doc-part { padding: 1.6rem 0 0.35rem 14px; user-select: none; }
+.answer-editor .cm-doc-part:first-child { padding-top: 0.2rem; }
+.answer-editor .cm-doc-part-title { font-size: 14px; font-weight: 600; line-height: 1.4; }
+.answer-editor .cm-doc-part-label { margin-top: 0.15rem; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* A document (routes/Document.tsx): one text, no part labels in the margin. */
 .document-editor .cm-editor { font-size: 17px; }

@@ -1,8 +1,9 @@
 import type { JSX } from 'solid-js';
-import { CircleHelp, FileCode2, FileText, MessageCircle, PenLine, Sparkles } from 'lucide-solid';
+import { CircleHelp, FileCode2, FileText, MessageCircle, Sparkles } from 'lucide-solid';
 import { excerpt } from '../lib/excerpt';
 import { idKey } from '../lib/ids';
 import { modeLabel } from '../lib/modes';
+import { documentLook, documentPath } from './DocumentList';
 import type { DocCardProps } from './page';
 
 /*
@@ -11,13 +12,18 @@ import type { DocCardProps } from './page';
  * last changed, so the band shows the latest first.
  */
 
-export type CardItem = DocCardProps & { key: string; at: number };
+export type CardItem = DocCardProps & {
+  key: string;
+  at: number;
+  /** A document's card reads its text from its live entry file (CardBand.tsx). */
+  doc?: { id: string; main: string; engine: string };
+};
 
 const time = (v: unknown) => (v instanceof Date ? v : new Date(String(v ?? ''))).getTime() || 0;
 const big = { size: 21, 'stroke-width': 1.6 } as const;
 
 type MaterialLike = { id: string; course: string; title: string; kind: string; content?: string | null; page_count?: number | null; updated_at?: unknown; created_at?: unknown };
-type DocumentLike = { id: string; course: string; title: string; format?: string | null; content?: string | null; updated_at?: unknown };
+type DocumentLike = { id: string; name: string; engine: string; main: string; kind?: string | null; updated_at?: unknown };
 type CallLike = { id: string; mode: string; recap?: string | null; started_at?: unknown; material?: { title: string } | null };
 
 export function materialCard(m: MaterialLike, meta: string): CardItem {
@@ -35,15 +41,16 @@ export function materialCard(m: MaterialLike, meta: string): CardItem {
 }
 
 export function documentCard(d: DocumentLike, meta: string): CardItem {
-  const tex = d.format === 'tex';
+  const look = documentLook(d);
   return {
     key: d.id,
     at: time(d.updated_at),
-    href: `/courses/${idKey(d.course)}/documents/${idKey(d.id)}`,
-    icon: tex ? <FileCode2 {...big} /> : <PenLine {...big} />,
-    title: d.title,
+    href: documentPath(d.id),
+    icon: <look.icon {...big} />,
+    title: d.name,
     meta,
-    blocks: excerpt(d.content, tex ? 'tex' : 'markdown'),
+    blocks: [],
+    doc: { id: d.id, main: d.main, engine: d.engine },
   };
 }
 

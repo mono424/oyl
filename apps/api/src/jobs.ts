@@ -4,6 +4,7 @@ import { bearer, safeEqual } from './auth';
 import { setLectureProgress } from './progress';
 import { BadRequest, NotFound, Surreal, recordId } from './surreal';
 import { buildMissingGraphs, startIngest, startMemoryBuild, type MaterialRow } from './service';
+import { migrateDocuments } from './migrate-documents';
 import { getFetcher, startDueFetches, startFetch } from './fetch/run';
 
 /**
@@ -54,6 +55,9 @@ jobs.post('/materials/memory', async (c) => {
 // Starts the knowledge graph build of every ready material without one
 // (schedule `graph-backfill` in sp00ky.yml).
 jobs.post('/graphs/backfill', async (c) => c.json({ ok: true, started: await buildMissingGraphs(c.env, null) }));
+
+// Old documents and homework into documents (migrate-documents.ts), a few a run.
+jobs.post('/documents/migrate', async (c) => c.json({ ok: true, ...(await migrateDocuments(c.env)) }));
 
 // Records the last lecture section the student reached.
 jobs.post('/materials/progress', async (c) => {

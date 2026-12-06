@@ -1,11 +1,20 @@
 import { type ChangeObject, diffChars, diffLines } from 'diff';
-import { replacedStretch } from './drafts';
 
 /**
  * A text change as the small edits it is made of, for an editor taking in
- * text written elsewhere (components/PaperEditor.tsx): put in where it
+ * text written elsewhere (components/LiveEditor.tsx): put in where it
  * changed, a cursor elsewhere stays where it is.
  */
+
+/** The one stretch that changed between two texts: what a common start and end leave. */
+export function replacedStretch(before: string, after: string, offset = 0) {
+  const max = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < max && before.charCodeAt(start) === after.charCodeAt(start)) start++;
+  let end = 0;
+  while (end < max - start && before.charCodeAt(before.length - 1 - end) === after.charCodeAt(after.length - 1 - end)) end++;
+  return { from: offset + start, to: offset + before.length - end, insert: after.slice(start, after.length - end) };
+}
 
 /** Replaces `from` to `to` of a text with `insert`. */
 export interface Edit {

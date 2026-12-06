@@ -31,7 +31,7 @@ test('every route the web app and AI clients call is exposed by the deploy', () 
     routes.add(m[2].replace(/:[^/]+/g, 'x') + (m[1] === 'route' ? '/x' : ''));
   }
   assert.ok(routes.has('/api/keys'));
-  assert.ok(routes.has('/api/documents/x/images'));
+  assert.ok(routes.has('/api/sync/x'));
   const patterns = exposed();
   for (const route of routes) {
     assert.ok(patterns.some((p) => matches(p, route)), `${route} is not under expose in sp00ky.yml, so it never reaches the API`);

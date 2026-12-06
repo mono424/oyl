@@ -658,6 +658,7 @@ export const schema = {
      * - `homeworks` → `homework` (many)
      * - `jobs` → `job` (many)
      * - `papers` → `paper` (many)
+     * - `paper_syncs` → `paper_sync` (many)
      * - `turn_sources` → `turn_source` (many)
      *
      * @example
@@ -731,6 +732,7 @@ export const schema = {
         homeworks: { type: 'string' as const, array: true, optional: true },
         jobs: { type: 'string' as const, array: true, optional: true },
         papers: { type: 'string' as const, array: true, optional: true },
+        paper_syncs: { type: 'string' as const, array: true, optional: true },
         turn_sources: { type: 'string' as const, array: true, optional: true },
       },
       primaryKey: ['id'] as const
@@ -970,6 +972,7 @@ export const schema = {
      * - `course` → `course` (one)
      * - `head` → `paper_revision` (one)
      * - `owner` → `user` (one)
+     * - `source` → `material` (one)
      * - `paper_files` → `paper_file` (many)
      * - `paper_revisions` → `paper_revision` (many)
      *
@@ -1010,6 +1013,7 @@ export const schema = {
          * Record ID. Pass the full `'<table>:<id>'` string when reading or writing.
          */
         head: { type: 'string' as const, recordId: true, optional: true },
+        kind: { type: 'string' as const, optional: true },
         main: { type: 'string' as const, optional: false },
         name: { type: 'string' as const, optional: false },
         /**
@@ -1020,6 +1024,12 @@ export const schema = {
          * `@parent` — auto-populated server-side from the auth context. Do not write from client code.
          */
         owner: { type: 'string' as const, recordId: true, optional: false },
+        /**
+         * `source?` — string
+         *
+         * Record ID. Pass the full `'<table>:<id>'` string when reading or writing.
+         */
+        source: { type: 'string' as const, recordId: true, optional: true },
         /**
          * `updated_at?` — string
          *
@@ -1473,6 +1483,12 @@ export const schema = {
     },
     {
       from: 'material' as const,
+      field: 'paper_syncs' as const,
+      to: 'paper_sync' as const,
+      cardinality: 'many' as const
+    },
+    {
+      from: 'material' as const,
       field: 'turn_sources' as const,
       to: 'turn_source' as const,
       cardinality: 'many' as const
@@ -1559,6 +1575,12 @@ export const schema = {
       from: 'paper_sync' as const,
       field: 'owner' as const,
       to: 'user' as const,
+      cardinality: 'one' as const
+    },
+    {
+      from: 'paper_sync' as const,
+      field: 'source' as const,
+      to: 'material' as const,
       cardinality: 'one' as const
     },
     {
@@ -1928,6 +1950,7 @@ DEFINE EVENT OVERWRITE material_deleted ON TABLE material WHEN $event = "DELETE"
   UPDATE homework SET sheet = NONE WHERE sheet = $before.id;
   UPDATE paper SET material = NONE WHERE material = $before.id;
   UPDATE document SET source = NONE WHERE source = $before.id;
+  UPDATE paper_sync SET source = NONE WHERE source = $before.id;
   DELETE chunk WHERE material = $before.id;
   DELETE asset WHERE material = $before.id;
   DELETE source_part WHERE material = $before.id;
@@ -2414,7 +2437,7 @@ PERMISSIONS FOR select, create, update, delete WHERE true;
 DEFINE FIELD OVERWRITE owner ON TABLE paper_sync TYPE option<record<user> READONLY>;
  -- @parent
 DEFINE FIELD OVERWRITE name ON TABLE paper_sync TYPE option<string> ASSERT string::len($value) > 0;
-DEFINE FIELD OVERWRITE engine ON TABLE paper_sync TYPE option<string> ASSERT $value IN ['typst', 'latex'];
+DEFINE FIELD OVERWRITE engine ON TABLE paper_sync TYPE option<string> ASSERT $value IN ['typst', 'latex', 'markdown'];
 -- The entry file, relative to the paper folder ("main.typ").
 DEFINE FIELD OVERWRITE main ON TABLE paper_sync TYPE option<string> ASSERT string::len($value) > 0;
 -- The latest revision. NONE until the first commit.
@@ -2428,6 +2451,11 @@ DEFINE FIELD OVERWRITE deleted_at ON TABLE paper_sync TYPE option<datetime>;
 -- The course the paper is filed under on the web, set through the API
 -- (PATCH /api/sync/papers/:id). NONE = not filed under a course yet.
 DEFINE FIELD OVERWRITE course ON TABLE paper_sync TYPE option<record<course>>;
+-- How the web shows it (docs/documents.md): \`homework\` beside its exercise
+-- sheet, else (NONE or \`document\`) by its engine.
+DEFINE FIELD OVERWRITE kind ON TABLE paper_sync TYPE option<string> ASSERT $value = NONE OR $value IN ['document', 'homework'];
+-- The material it was started from; for homework, the exercise sheet.
+DEFINE FIELD OVERWRITE source ON TABLE paper_sync TYPE option<record<material>>;
 
 DEFINE INDEX OVERWRITE paper_sync_owner ON TABLE paper_sync FIELDS owner;
 

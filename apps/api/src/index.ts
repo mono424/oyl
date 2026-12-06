@@ -6,24 +6,18 @@ import { handleMcp } from './mcp';
 import { approveOAuthConsent, getOAuthConsent, handleOAuth, oauthOrigin } from './oauth';
 import { jobs } from './jobs';
 import { fetcherRoutes } from './fetch/routes';
-import { loadAnswerImage, storeAnswerImage } from './answers';
-import { readVersion, restoreVersion } from './documents';
 import { finishSite, serveSiteFile, storeSiteFile } from './sites';
 import { syncRoutes } from './sync';
 import {
-  buildMissingGraphs,
   createApiKey,
   ensureServerSchema,
-  getOwnedCourse,
   getOwnedMaterial,
   markFailed,
-  searchCourse,
   storePdfAndIngest,
   readLimited,
   MAX_PDF_BYTES,
 } from './service';
 import { pdfPartCount, pdfParts } from './pdf';
-import { courseGraph } from './understanding';
 import { BadRequest, Conflict, NotFound, Surreal, UserError, fromBase64, recordId } from './surreal';
 
 import { withWorkflows } from '@spooky-sync/backend';
@@ -131,65 +125,6 @@ app.get('/api/materials/:id/pdf', async (c) => {
       // app then asks for it with the new size (`?v=`, lib/api.ts fetchPdf).
       'cache-control': 'private, max-age=86400',
     },
-  });
-});
-
-app.post('/api/courses/:id/search', async (c) => {
-  const { userId } = c.var.caller;
-  const course = await getOwnedCourse(c.env, userId, c.req.param('id'));
-  const { query } = await c.req.json<{ query?: string }>();
-  const hits = await searchCourse(c.env, course.id, query ?? '', { k: 8, ownerId: userId });
-  return c.json({ hits });
-});
-
-// What the student understood, concept by concept, for the graph view.
-// Lectures without a knowledge graph yet start building one.
-app.get('/api/courses/:id/graph', async (c) => {
-  const graph = await courseGraph(c.env, c.var.caller.userId, c.req.param('id'));
-  c.executionCtx.waitUntil(
-    buildMissingGraphs(c.env, c.var.caller.userId, graph.course).catch((err) => console.error('[memory] graph builds', err)),
-  );
-  return c.json(graph);
-});
-
-// ── Homework (answers.ts) ─────────────────────────────────────────────────
-
-// An image pasted into one of the user's answers; the body is the image.
-app.post('/api/answers/:id/images', async (c) => {
-  const id = await storeAnswerImage(c.env, c.var.caller.userId, 'answer', c.req.param('id'), c.req.raw.body);
-  return c.json({ id });
-});
-
-// The same for an image pasted into one of the user's documents.
-app.post('/api/documents/:id/images', async (c) => {
-  const id = await storeAnswerImage(c.env, c.var.caller.userId, 'document', c.req.param('id'), c.req.raw.body);
-  return c.json({ id });
-});
-
-// A version of one of the user's documents, with the text before it, to preview and compare.
-app.get('/api/documents/:id/versions/:n', async (c) => {
-  return c.json(await readVersion(Surreal.as(c.env, c.var.caller.token), c.req.param('id'), Number(c.req.param('n'))));
-});
-
-// A document's text as it stands now, for the editor to merge with after a save was refused.
-app.get('/api/documents/:id/text', async (c) => {
-  const id = recordId('document', c.req.param('id'));
-  const content = await Surreal.as(c.env, c.var.caller.token).query<string>('RETURN (SELECT VALUE content FROM ONLY type::record($id));', { id });
-  return c.json({ content });
-});
-
-// Goes back to a version, as a new version.
-app.post('/api/documents/:id/versions/:n/restore', async (c) => {
-  const { userId, token } = c.var.caller;
-  return c.json(await restoreVersion(Surreal.as(c.env, token), Surreal.system(c.env), userId, 'student', c.req.param('id'), Number(c.req.param('n'))));
-});
-
-// Public by unguessable id, like lecture images: <img> cannot send the token.
-app.get('/answer-images/:id', async (c) => {
-  const row = await loadAnswerImage(c.env, c.req.param('id'));
-  if (!row) return c.notFound();
-  return new Response(fromBase64(row.b64), {
-    headers: { 'content-type': row.mime, 'cache-control': 'private, max-age=86400', 'access-control-allow-origin': '*' },
   });
 });
 

@@ -7,12 +7,13 @@ import { useAuth } from '../lib/auth';
 import { idKey, newId } from '../lib/ids';
 import { modeLabel } from '../lib/modes';
 import { COURSE_COLORS, courseColor, type CourseColor } from '../lib/palette';
-import { qAttention, qCourses, qRecentCalls, qRecentDocuments, qRecentMaterials } from '../lib/query';
+import { qAttention, qCourses, qDocuments, qRecentCalls, qRecentMaterials } from '../lib/query';
 import { useChatGPTGuide } from '../components/ChatGPTGuide';
 import { HeaderEndActions, HeaderTitle } from '../components/HeaderSlot';
 import { Logo } from '../components/TopBar';
 import { callCard, documentCard, materialCard, modeIcon, pickCards } from '../components/cards';
-import { ago, DocBand, DocCard, ListRow, ListSection, PageHero, pillClass, PillTabs } from '../components/page';
+import { ago, ListRow, ListSection, PageHero, pillClass, PillTabs } from '../components/page';
+import { CardBand } from '../components/CardBand';
 import { Button, buttonClass, greeting, NoticeCard } from '../components/ui';
 
 const TABS = [
@@ -29,7 +30,7 @@ export default function Home() {
   const courses = useQuery(() => (uid() ? qCourses(db, uid()!) : null));
   const attention = useQuery(() => (uid() ? qAttention(db, uid()!) : null));
   const calls = useQuery(() => (uid() ? qRecentCalls(db, uid()!) : null));
-  const documents = useQuery(() => (uid() ? qRecentDocuments(db, uid()!) : null));
+  const documents = useQuery(() => (uid() ? qDocuments(db, uid()!) : null));
   const materials = useQuery(() => (uid() ? qRecentMaterials(db, uid()!) : null));
   const guide = useChatGPTGuide();
   const [dismissed, setDismissed] = createSignal<string[]>([]);
@@ -44,7 +45,10 @@ export default function Home() {
   const cards = createMemo(() =>
     pickCards([
       (materials.data() ?? []).map((m) => materialCard(m, [courseTitle(m.course), ago(m.updated_at)].filter(Boolean).join(' · '))),
-      (documents.data() ?? []).map((d) => documentCard(d, [courseTitle(d.course), ago(d.updated_at)].filter(Boolean).join(' · '))),
+      (documents.data() ?? [])
+        .filter((d) => !d.deleted_at)
+        .slice(0, 2)
+        .map((d) => documentCard(d, [d.course ? courseTitle(d.course) : null, ago(d.updated_at)].filter(Boolean).join(' · '))),
       (calls.data() ?? [])
         .filter((c) => c.recap)
         .slice(0, 2)
@@ -91,9 +95,7 @@ export default function Home() {
         <Switch>
           <Match when={tab() === 'overview'}>
             <Show when={cards().length > 0}>
-              <DocBand label="Where you left off">
-                <For each={cards()}>{(c) => <DocCard {...c} />}</For>
-              </DocBand>
+              <CardBand label="Where you left off" items={cards()} />
             </Show>
 
             <Show when={(courses.data() ?? []).length > 0 && !guide.connected()}>

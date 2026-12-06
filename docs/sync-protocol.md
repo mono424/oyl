@@ -14,13 +14,18 @@ The server side is `apps/api/src/sync.ts` (papers, revisions, blobs) and
 
 ## Model
 
-- **Paper**: one synced paper folder. `paper_sync` record (the table is not
-  called `paper`: that is a web document's bibliography entry): `id`, `owner`,
-  `name`, `engine` (`typst` | `latex`), `main` (relative path of the entry
-  file), `head` (the latest revision, NONE before the first commit),
+- **Paper**: one synced paper folder, and on the web every kind of document
+  (docs/documents.md). `paper_sync` record (the table is not called `paper`:
+  that was a web document's bibliography entry): `id`, `owner`, `name`,
+  `engine` (`typst` | `latex` | `markdown`), `main` (relative path of the
+  entry file), `head` (the latest revision, NONE before the first commit),
   `updated_by` (the head's author), `created_at`, `updated_at`, `deleted_at`
   (set while soft-deleted). The API answers these as `created`, `updated` and
-  `deleted` (a boolean).
+  `deleted` (a boolean). The web files it with `course`, shows it by `kind`
+  (`document`, or `homework` beside its exercise sheet) and links the
+  material it was started from as `source`; all three are optional, and the
+  API answers `kind` as `document` when unset. A Markdown document's entry is
+  `main.md`; the desktop app does not open those yet.
 - **Blob**: a file's bytes, addressed by `sha256` (lowercase hex). Stored
   once per owner. Text and binary alike. Max 50 MiB (52,428,800 bytes) per blob.
 - **Revision**: an immutable snapshot of a paper: `paper_revision` record
@@ -122,8 +127,8 @@ the colon.
 | --- | --- |
 | `GET /database` | Where the live reads go: `{ endpoint, namespace, database }`, `endpoint` the SurrealDB RPC socket (`wss://host/rpc`). The Worker's own database address unless `DB_PUBLIC_URL` is set. Keep the answer for offline starts |
 | `GET /papers` | List the caller's papers, removed ones included: `[{ id, name, engine, main, head, updated_by, created, updated, deleted }]`, latest change first |
-| `POST /papers` | Create `{ name, engine, main, id? }` → `201` with the paper (as in the list). `id` is optional: one the client makes up (`paper_sync:k` + 32 lowercase hex digits) makes a retry safe, answering `200` with the paper already made (`409` if another account has it) |
-| `PATCH /papers/:id` | Any of `{ name, main, engine, deleted }` → the paper. `deleted: true` soft-deletes, `false` restores |
+| `POST /papers` | Create `{ name, engine, main, id?, kind?, course?, source?, files? }` → `201` with the paper (as in the list). `id` is optional: one the client makes up (`paper_sync:k` + 32 lowercase hex digits) makes a retry safe, answering `200` with the paper already made (`409` if another account has it). `files` (`{ path: text }`, the entry among them, at most 16 files of 512 KiB) become the first revision, by `web` or the device, and their live text, in the same request |
+| `PATCH /papers/:id` | Any of `{ name, main, engine, deleted, course }` → the paper. `deleted: true` soft-deletes, `false` restores; `course` files it under one of the account's courses, `null` takes it out |
 | `GET /papers/:id/head` | `{ revision, n, parent, files, author, message, created, file_count, size }` (404 when empty) |
 | `GET /papers/:id/revisions?limit=&before=` | Recent revisions, newest first (no file maps): `[{ revision, n, parent, author, message, created, file_count, size }]`. `limit` 1 to 200 (default 50), `before=<n>` pages back |
 | `GET /papers/:id/revisions/:rev` | One revision with its file map, as `head` |

@@ -1,24 +1,21 @@
 import { A, useNavigate, useParams, useSearchParams } from '@solidjs/router';
-import { createEffect, createMemo, createSignal, lazy, Show, Suspense, type JSX } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, type JSX } from 'solid-js';
 import { useDb, useQuery } from '@spooky-sync/client-solid';
-import { Download, NotebookPen, Pencil, ScrollText, Waypoints } from 'lucide-solid';
+import { Download, NotebookPen, Pencil, PenLine } from 'lucide-solid';
 import type { schema } from '../schema.gen';
 import { PROGRESS_JOB, reindexMaterial, saveLectureProgress } from '../lib/jobs';
 import { chunkMarkdown, chunkPages, lectureMarkdown } from '../../../../shared/lecture';
-import { idKey, idString, whenSynced } from '../lib/ids';
+import { idString, whenSynced } from '../lib/ids';
 import { renderMarkdown } from '../lib/markdown';
-import { firstRow, qMaterial, qMaterialJobs, qMaterials, qSheetHomework, qSourceDocument } from '../lib/query';
-import { createHomework } from '../lib/homework';
-import { createDocumentFromMaterial } from '../lib/documents';
+import { firstRow, qDocuments, qMaterial, qMaterialJobs } from '../lib/query';
+import { documentFromMaterial, homeworkFromSheet } from '../lib/docs';
 import { useAuth } from '../lib/auth';
-import { Button, buttonClass, inputClass, Loader, PageLoader, StatusText } from '../components/ui';
+import { Button, inputClass, Loader, PageLoader, StatusText } from '../components/ui';
 import { HeaderActions, HeaderTitle } from '../components/HeaderSlot';
 import { CourseCrumb } from '../components/CourseCrumb';
 import { LecturePlace } from '../components/LecturePlace';
 import { PdfViewer } from '../components/PdfViewer';
-
-// CodeMirror is large: the LaTeX editor loads when a .tex material is edited.
-const TexEditor = lazy(() => import('../components/TexEditor'));
+import { documentLook, documentPath } from '../components/DocumentList';
 
 export default function MaterialPage() {
   const params = useParams();
@@ -148,16 +145,7 @@ export default function MaterialPage() {
               </span>
               <div class="pointer-events-auto ml-auto flex shrink-0 items-center gap-2">
                 <Show when={!editing()}>
-                  <A
-                    href={`/courses/${params.courseKey}/graph?lecture=${params.materialKey}`}
-                    class={`${buttonClass('soft', 'sm')} max-sm:w-11 max-sm:px-0`}
-                    aria-label="Knowledge graph"
-                    title="Knowledge graph of this lecture"
-                  >
-                    <Waypoints size={14} stroke-width={1.75} /> <span class="hidden sm:inline">Graph</span>
-                  </A>
-                  <AnswerButton material={m()} courseKey={params.courseKey ?? ''} />
-                  <WriteButton material={m()} courseKey={params.courseKey ?? ''} />
+                  <WriteMenu material={m()} />
                 </Show>
                 <Show
                   when={editing()}
@@ -255,29 +243,17 @@ export default function MaterialPage() {
                 when={!isPdf()}
                 fallback={<p class="text-[13px] text-muted">The PDF is kept as uploaded. Its text comes from the file, so only the title can change.</p>}
               >
-                <Show
-                  when={isTex()}
-                  fallback={
-                    <>
-                      <textarea
-                        class={`${inputClass} min-h-[65dvh] resize-y font-mono text-[16px] leading-relaxed sm:min-h-[70vh] sm:text-[13px]`}
-                        value={draft()}
-                        onInput={(e) => setDraft(e.currentTarget.value)}
-                        aria-label="Content (Markdown)"
-                      />
-                      <p class="text-[13px] text-muted">
-                        Markdown. Saving rebuilds the search index the tutor uses. Images look like ![caption](asset:…); keep those lines to keep the image.
-                      </p>
-                    </>
-                  }
-                >
-                  <Suspense fallback={<div class="flex justify-center py-16"><Loader size={6} label="Opening the editor" /></div>}>
-                    <TexEditor value={draft()} onChange={setDraft} />
-                  </Suspense>
-                  <p class="text-[13px] text-muted">
-                    LaTeX. The preview shows what the tutor reads. Saving rebuilds the search index; \newcommand macros work in the math.
-                  </p>
-                </Show>
+                <textarea
+                  class={`${inputClass} min-h-[65dvh] resize-y font-mono text-[16px] leading-relaxed sm:min-h-[70vh] sm:text-[13px]`}
+                  value={draft()}
+                  onInput={(e) => setDraft(e.currentTarget.value)}
+                  aria-label={isTex() ? 'Content (LaTeX)' : 'Content (Markdown)'}
+                />
+                <p class="text-[13px] text-muted">
+                  {isTex()
+                    ? 'LaTeX. Saving rebuilds the search index the tutor uses; \\newcommand macros work in the math.'
+                    : 'Markdown. Saving rebuilds the search index the tutor uses. Images look like ![caption](asset:…); keep those lines to keep the image.'}
+                </p>
               </Show>
             </div>
           </Show>
@@ -298,67 +274,61 @@ function downloadTex(title: string, content: string) {
 }
 
 /**
- * Opens the document started from this material (a draft, a proposal), making
- * it the first time: the text in the editor, the papers it mentions beside it.
+ * Writing from a material: the documents already started from it, answering
+ * it as an exercise sheet, or a document started from its text (a draft, a
+ * proposal) with the papers it mentions in its bibliography.
  */
-function WriteButton(props: { material: { id: unknown; course: unknown; title: string; kind: string; content: string }; courseKey: string }) {
+function WriteMenu(props: { material: { id: unknown; course: unknown; title: string; kind: string; content: string } }) {
   const db = useDb<typeof schema>();
   const auth = useAuth();
   const navigate = useNavigate();
-  const draft = firstRow(useQuery(() => qSourceDocument(db, idString(props.material.id))));
-  const materials = useQuery(() => qMaterials(db, idString(props.material.course)));
+  const docs = useQuery(() => (auth.userId() ? qDocuments(db, auth.userId()!) : null));
+  const started = createMemo(() => (docs.data() ?? []).filter((d) => !d.deleted_at && idString(d.source) === idString(props.material.id)));
+  const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
-  const open = async () => {
-    const existing = draft.data();
-    if (existing) return navigate(`/courses/${props.courseKey}/documents/${idKey(existing.id)}`);
-    const owner = auth.userId();
-    if (!owner || busy()) return;
+  const material = () => ({ id: idString(props.material.id), course: idString(props.material.course), title: props.material.title, kind: props.material.kind, content: props.material.content });
+  const start = async (make: () => Promise<string>) => {
+    setOpen(false);
+    if (busy()) return;
     setBusy(true);
     try {
-      const id = await createDocumentFromMaterial(db, {
-        owner,
-        material: { id: idString(props.material.id), course: idString(props.material.course), title: props.material.title, kind: props.material.kind, content: props.material.content },
-        materials: (materials.data() ?? []).map((m) => ({ id: idString(m.id), title: m.title })),
-      });
-      navigate(`/courses/${props.courseKey}/documents/${idKey(id)}`);
+      navigate(`/documents/${await make()}`);
     } finally {
       setBusy(false);
     }
   };
+  const item = 'flex h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[15px] hover:bg-soft md:h-10';
   return (
-    <Button variant="soft" size="sm" class="max-sm:w-11 max-sm:px-0" onClick={open} disabled={busy()} title="Write it as a document, with the papers it mentions beside it">
-      <ScrollText size={14} stroke-width={1.75} /> <span class="hidden sm:inline">{draft.data() ? 'My document' : 'Write'}</span>
-    </Button>
-  );
-}
-
-/** Opens the homework answering this sheet, starting it the first time. */
-function AnswerButton(props: { material: { id: unknown; course: unknown; title: string; kind: string; content: string }; courseKey: string }) {
-  const db = useDb<typeof schema>();
-  const auth = useAuth();
-  const navigate = useNavigate();
-  const homework = firstRow(useQuery(() => qSheetHomework(db, idString(props.material.id))));
-  const [busy, setBusy] = createSignal(false);
-  const open = async () => {
-    const existing = homework.data();
-    if (existing) return navigate(`/courses/${props.courseKey}/homework/${idKey(existing.id)}`);
-    const owner = auth.userId();
-    if (!owner || busy()) return;
-    setBusy(true);
-    try {
-      const id = await createHomework(db, {
-        owner,
-        course: idString(props.material.course),
-        sheet: { id: idString(props.material.id), title: props.material.title, kind: props.material.kind, content: props.material.content },
-      });
-      navigate(`/courses/${props.courseKey}/homework/${idKey(id)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Button variant="soft" size="sm" class="max-sm:w-11 max-sm:px-0" onClick={open} disabled={busy()} title="Write your answers to this sheet">
-      <NotebookPen size={14} stroke-width={1.75} /> <span class="hidden sm:inline">{homework.data() ? 'My answers' : 'Answer'}</span>
-    </Button>
+    <div class="relative">
+      <Button variant="soft" size="sm" class="max-sm:w-11 max-sm:px-0" disabled={busy()} aria-haspopup="menu" aria-expanded={open()} onClick={() => setOpen(!open())}>
+        <PenLine size={14} stroke-width={1.75} /> <span class="hidden sm:inline">Write</span>
+      </Button>
+      <Show when={open()}>
+        <div class="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+        <div role="menu" class="absolute right-0 z-50 mt-2 w-72 rounded-xl border border-line bg-raised p-1.5 shadow-raised" onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+          <For each={started()}>
+            {(d) => {
+              const look = documentLook(d);
+              return (
+                <A href={documentPath(d.id)} role="menuitem" class={item} onClick={() => setOpen(false)}>
+                  <look.icon size={16} stroke-width={1.75} style={{ color: look.color }} />
+                  <span class="min-w-0 flex-1 truncate">{d.name}</span>
+                  <span class="text-[12px] text-faint">{look.label}</span>
+                </A>
+              );
+            }}
+          </For>
+          <Show when={started().length}>
+            <div class="my-1 border-t border-line" />
+          </Show>
+          <button type="button" role="menuitem" class={item} onClick={() => void start(() => homeworkFromSheet(db, material()))}>
+            <NotebookPen size={16} stroke-width={1.75} class="text-muted" /> Answer this sheet
+          </button>
+          <button type="button" role="menuitem" class={item} onClick={() => void start(() => documentFromMaterial(db, material()))}>
+            <PenLine size={16} stroke-width={1.75} class="text-muted" /> Write a document from it
+          </button>
+        </div>
+      </Show>
+    </div>
   );
 }

@@ -27,8 +27,13 @@ const MAX_PATH = 512;
 const MAX_NAME = 200;
 const MAX_MESSAGE = 2000;
 const SHA = /^[0-9a-f]{64}$/;
-const ENGINES = ['typst', 'latex'] as const;
+const ENGINES = ['typst', 'latex', 'markdown'] as const;
 type Engine = (typeof ENGINES)[number];
+/** How the web shows a document: as itself, or as homework beside its exercise sheet. */
+const KINDS = ['document', 'homework'] as const;
+type Kind = (typeof KINDS)[number];
+/** Text files a document can be made with in one request (docs/documents.md). */
+const MAX_START_FILES = 16;
 
 const newKey = (table: string) => `${table}:k${crypto.randomUUID().replaceAll('-', '')}`;
 const tooLarge = (what: string) => new UserError(`${what} is too large.`, 413);
@@ -163,7 +168,7 @@ const paperName = (raw: unknown): string => {
 };
 
 const paperEngine = (raw: unknown): Engine => {
-  if (!ENGINES.includes(raw as Engine)) throw new BadRequest('`engine` must be `typst` or `latex`.');
+  if (!ENGINES.includes(raw as Engine)) throw new BadRequest('`engine` must be `typst`, `latex` or `markdown`.');
   return raw as Engine;
 };
 
@@ -186,6 +191,8 @@ interface PaperRow {
   updated_at: string;
   deleted_at?: string | null;
   course?: string | null;
+  kind?: Kind | null;
+  source?: string | null;
 }
 
 export const paperJson = (p: PaperRow) => ({
@@ -199,7 +206,60 @@ export const paperJson = (p: PaperRow) => ({
   updated: p.updated_at,
   deleted: Boolean(p.deleted_at),
   course: p.course ?? null,
+  kind: p.kind ?? 'document',
+  source: p.source ?? null,
 });
+
+/** One of the owner's courses, or 404. */
+async function ownedCourse(env: Env, userId: string, raw: unknown): Promise<string> {
+  const course = recordId('course', raw);
+  const owned = await Surreal.system(env).query<boolean>(
+    'RETURN array::len(SELECT VALUE id FROM type::record($course) WHERE owner = type::record($owner)) > 0',
+    { course, owner: userId },
+  );
+  if (!owned) throw new NotFound('Course not found.');
+  return course;
+}
+
+/** One of the owner's materials, or 404. */
+async function ownedMaterial(env: Env, userId: string, raw: unknown): Promise<string> {
+  const material = recordId('material', raw);
+  const owned = await Surreal.system(env).query<boolean>(
+    'RETURN array::len(SELECT VALUE id FROM type::record($material) WHERE owner = type::record($owner)) > 0',
+    { material, owner: userId },
+  );
+  if (!owned) throw new NotFound('Material not found.');
+  return material;
+}
+
+const paperKind = (raw: unknown): Kind => {
+  if (!KINDS.includes(raw as Kind)) throw new BadRequest('`kind` must be `document` or `homework`.');
+  return raw as Kind;
+};
+
+/** The text files a document starts with: `{ path: text }`, the entry among them. */
+function startFiles(raw: unknown, main: string): [string, string][] {
+  if (raw === undefined || raw === null) return [];
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new BadRequest('`files` must be an object of paths to their text.');
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > MAX_START_FILES) throw new BadRequest(`Start a document with at most ${MAX_START_FILES} files.`);
+  const out: [string, string][] = [];
+  for (const [rawPath, text] of entries) {
+    const path = syncPath(rawPath);
+    if (!path) throw new BadRequest(`${JSON.stringify(rawPath.slice(0, 200))} is not a path inside the document.`);
+    if (typeof text !== 'string') throw new BadRequest(`${JSON.stringify(path)} needs its text as a string.`);
+    if (new TextEncoder().encode(text).byteLength > MAX_LIVE_BYTES) throw tooLarge(`${JSON.stringify(path)}`);
+    out.push([path, text]);
+  }
+  if (out.length && !out.some(([path]) => path === main)) throw new BadRequest('`files` must hold the entry file `main`.');
+  return out;
+}
+
+/** Hex SHA-256 of bytes. */
+async function bytesSha(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 async function ownedPaper(env: Env, userId: string, raw: unknown): Promise<PaperRow> {
   const id = recordId('paper_sync', raw);
@@ -220,25 +280,39 @@ export async function listPapers(env: Env, userId: string) {
 }
 
 /**
- * A new paper. An `id` the client made up (`paper_sync:k<32 hex>`) makes a
- * retry safe: the same id again answers the paper already made.
+ * A new paper (a document, docs/documents.md). An `id` the client made up
+ * (`paper_sync:k<32 hex>`) makes a retry safe: the same id again answers the
+ * paper already made.
+ *
+ * The web makes a document whole in this one request: `kind`, `course` and
+ * `source` file it, and `files` (`{ path: text }`, the entry among them)
+ * become its first revision and its live text. The desktop app sends neither
+ * and commits its folder itself.
  */
-export async function createPaper(env: Env, userId: string, body: Record<string, unknown>): Promise<{ created: boolean; paper: ReturnType<typeof paperJson> }> {
+export async function createPaper(env: Env, caller: Caller, body: Record<string, unknown>): Promise<{ created: boolean; paper: ReturnType<typeof paperJson> }> {
+  const userId = caller.userId;
   const name = paperName(body.name);
   const engine = paperEngine(body.engine);
   const main = paperMain(body.main);
+  const files = startFiles(body.files, main);
+  const kind = body.kind !== undefined && body.kind !== null ? paperKind(body.kind) : null;
+  const course = body.course !== undefined && body.course !== null ? await ownedCourse(env, userId, body.course) : null;
+  const source = body.source !== undefined && body.source !== null ? await ownedMaterial(env, userId, body.source) : null;
   let id = newKey('paper_sync');
   if (body.id !== undefined) {
     id = recordId('paper_sync', body.id);
     if (!/^paper_sync:k[0-9a-f]{32}$/.test(id)) throw new BadRequest('A paper id the client picks looks like paper_sync:k<32 hex digits>.');
   }
   const db = Surreal.system(env);
+  let made: { created: boolean; paper: PaperRow };
   try {
     const rows = await db.query<PaperRow[]>(
-      'CREATE type::record($id) CONTENT { owner: type::record($owner), name: $name, engine: $engine, main: $main }',
-      { id, owner: userId, name, engine, main },
+      `CREATE type::record($id) SET owner = type::record($owner), name = $name, engine = $engine, main = $main, kind = $kind,
+         course = IF $course = NONE { NONE } ELSE { type::record($course) },
+         source = IF $source = NONE { NONE } ELSE { type::record($source) }`,
+      { id, owner: userId, name, engine, main, kind, course, source },
     );
-    return { created: true, paper: paperJson(rows[0]) };
+    made = { created: true, paper: rows[0] };
   } catch (error) {
     if (!(error instanceof Error && /already exists/i.test(error.message))) throw error;
     const mine = await db.query<PaperRow | null>(
@@ -246,8 +320,23 @@ export async function createPaper(env: Env, userId: string, body: Record<string,
       { id, owner: userId },
     );
     if (!mine) throw new UserError('That paper id is taken.', 409);
-    return { created: false, paper: paperJson(mine) };
+    made = { created: false, paper: mine };
   }
+  // The first files: blobs, the first revision, then the live text. A retry
+  // whose first attempt got that far finds the head and leaves it.
+  if (files.length && !made.paper.head) {
+    const map: Record<string, FileEntry> = {};
+    for (const [path, text] of files) {
+      const bytes = new TextEncoder().encode(text);
+      const sha256 = await bytesSha(bytes);
+      await putBlob(env, userId, sha256, new Blob([bytes]).stream(), bytes.byteLength);
+      map[path] = { sha256, size: bytes.byteLength };
+    }
+    await commitRevision(env, caller, made.paper.id, { parent: null, files: map });
+    await ensureLiveFiles(env, userId, made.paper.id);
+    made.paper = await ownedPaper(env, userId, made.paper.id);
+  }
+  return { created: made.created, paper: paperJson(made.paper) };
 }
 
 /** Renames, moves the entry file, changes the engine, or (un)deletes. */
@@ -275,14 +364,8 @@ export async function updatePaper(env: Env, userId: string, raw: unknown, body: 
   if ('course' in body) {
     if (body.course === null) sets.push('course = NONE');
     else {
-      const course = recordId('course', body.course);
-      const owned = await Surreal.system(env).query<boolean>(
-        'RETURN array::len(SELECT VALUE id FROM type::record($course) WHERE owner = type::record($owner)) > 0',
-        { course, owner: userId },
-      );
-      if (!owned) throw new NotFound('Course not found.');
       sets.push('course = type::record($course)');
-      vars.course = course;
+      vars.course = await ownedCourse(env, userId, body.course);
     }
   }
   if (!sets.length) throw new BadRequest('Nothing to change: send `name`, `main`, `engine`, `deleted` or `course`.');
@@ -619,7 +702,7 @@ export const isLivePath = (path: string) => {
 export const liveFileId = async (paperId: string, path: string) => `paper_file:f${(await sha256Hex(`${paperId}\n${path}`)).slice(0, 32)}`;
 
 /** The bytes as text, or null for bytes that are not UTF-8 text. */
-function utf8Text(bytes: Uint8Array): string | null {
+export function utf8Text(bytes: Uint8Array): string | null {
   if (bytes.subarray(0, 8192).includes(0)) return null;
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -629,7 +712,7 @@ function utf8Text(bytes: Uint8Array): string | null {
 }
 
 /** A small blob's bytes (at most a few parts). */
-async function blobBytes(env: Env, owner: string, sha: string): Promise<Uint8Array | null> {
+export async function blobBytes(env: Env, owner: string, sha: string): Promise<Uint8Array | null> {
   await ensureServerTable(env, 'sync_blob');
   const db = Surreal.system(env);
   const id = await blobId(owner, sha);
@@ -755,7 +838,7 @@ syncRoutes.get('/database', requireSyncCaller, (c) => c.json(publicDatabase(c.en
 syncRoutes.get('/papers', requireSyncCaller, async (c) => c.json(await listPapers(c.env, c.var.caller.userId)));
 
 syncRoutes.post('/papers', requireSyncCaller, async (c) => {
-  const made = await createPaper(c.env, c.var.caller.userId, await jsonBody(c.req.raw));
+  const made = await createPaper(c.env, c.var.caller, await jsonBody(c.req.raw, MAX_COMMIT_BODY + MAX_START_FILES * MAX_LIVE_BYTES));
   return c.json(made.paper, made.created ? 201 : 200);
 });
 

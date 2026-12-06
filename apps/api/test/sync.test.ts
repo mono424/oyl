@@ -482,6 +482,39 @@ test('paper sync end to end: device sign-in, papers, blobs, commits and permissi
       await student.query('DELETE api_key');
       assert.equal(await db.query<number>('RETURN count(SELECT id FROM sync_device)'), 0);
     });
+
+    await t.test('the web makes a whole document in one request (docs/documents.md)', async () => {
+      // Filed, from a material, its text as the first revision and live files.
+      await db.query(`CREATE material:m1 CONTENT { owner: user:u1, course: course:c1, title: 'Sheet 1', kind: 'markdown', content: '1. (a) Show it.' };
+        CREATE material:m2 CONTENT { owner: user:u2, course: course:c2, title: 'Theirs', kind: 'markdown', content: '' };`);
+      const start = { name: 'Notes', engine: 'markdown', main: 'main.md', course: 'course:c1' };
+      assert.equal((await call('POST', '/papers', { token: web1, json: { ...start, engine: 'word' } })).status, 400);
+      assert.equal((await call('POST', '/papers', { token: web1, json: { ...start, kind: 'essay' } })).status, 400);
+      assert.equal((await call('POST', '/papers', { token: web1, json: { ...start, course: 'course:c2' } })).status, 404);
+      assert.equal((await call('POST', '/papers', { token: web1, json: { ...start, source: 'material:m2' } })).status, 404);
+      assert.equal((await call('POST', '/papers', { token: web1, json: { ...start, files: { 'other.md': 'x' } } })).status, 400);
+      assert.equal((await call('POST', '/papers', { token: web1, json: { ...start, files: { '../main.md': 'x' } } })).status, 400);
+      const note = await call('POST', '/papers', { token: web1, json: { ...start, files: { 'main.md': '# Notes\n' } } });
+      assert.equal(note.status, 201);
+      assert.equal(note.body.engine, 'markdown');
+      assert.equal(note.body.kind, 'document');
+      assert.equal(note.body.course, 'course:c1');
+      assert.ok(note.body.head, 'the first revision is the head');
+      const live = await call('POST', `/papers/${enc(note.body.id)}/files`, { token: web1 });
+      assert.deepEqual(live.body.map((f: { path: string }) => f.path), ['main.md']);
+      assert.equal((await db.query<string>(`RETURN type::record($id).content`, { id: live.body[0].id })), '# Notes\n');
+      const sheet = { name: 'Sheet 1', engine: 'markdown', main: 'main.md', kind: 'homework', source: 'material:m1', files: { 'main.md': '<!-- part 1.a -->\n', 'parts.json': '[]' } };
+      const homework = await call('POST', '/papers', { token: web1, json: sheet });
+      assert.equal(homework.status, 201);
+      assert.equal(homework.body.kind, 'homework');
+      assert.equal(homework.body.source, 'material:m1');
+      const head = await call('GET', `/papers/${enc(homework.body.id)}/head`, { token: web1 });
+      assert.deepEqual(Object.keys(head.body.files), ['main.md', 'parts.json']);
+      assert.equal(head.body.author, 'web');
+      // Deleting the sheet unlinks the homework.
+      await db.query('DELETE material:m1');
+      assert.equal((await call('GET', '/papers', { token: web1 })).body.find((p: { id: string }) => p.id === homework.body.id).source, null);
+    });
   } finally {
     await db.query(`REMOVE NAMESPACE ${namespace};`).catch(() => undefined);
   }

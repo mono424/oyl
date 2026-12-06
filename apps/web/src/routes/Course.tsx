@@ -1,43 +1,41 @@
 import { A, useNavigate, useParams, useSearchParams } from '@solidjs/router';
 import { createEffect, createMemo, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from 'solid-js';
 import { type GetTable, type TableModel, useDb, useQuery } from '@spooky-sync/client-solid';
-import { ArrowDownUp, Ellipsis, FileCode2, FileText, FileType2, Folder, FolderMinus, FolderUp, Globe, NotebookPen, PenLine, Plus, Radar, ScrollText, Trash2, Upload, Waypoints } from 'lucide-solid';
+import { ArrowDownUp, Ellipsis, FileCode2, FileText, FileType2, Folder, FolderUp, Globe, Plus, Radar, Trash2, Upload } from 'lucide-solid';
 import type { schema } from '../schema.gen';
 import { useAuth } from '../lib/auth';
-import { addPdfMaterial, createDocument } from '../lib/documents';
+import { addPdfMaterial } from '../lib/materials';
+import { type Engine, newDocument } from '../lib/docs';
 import { reindexMaterial } from '../lib/jobs';
 import { idKey, newId, whenSynced } from '../lib/ids';
 import { COURSE_COLORS, courseColor, kindColor, LANGUAGES, type CourseColor } from '../lib/palette';
-import { setPaperCourse } from '../lib/api';
-import { authorLabel } from '../lib/cloud-papers';
 import { modeLabel, viaLabel } from '../lib/modes';
-import { qCloudPapers, qCourseCalls, qCourses, qDocumentList, qHomeworkList, qMaterials, qMaterialsPage, qSiteList, useCourse } from '../lib/query';
+import { qCourseCalls, qDocuments, qMaterials, qMaterialsPage, qSiteList, useCourse } from '../lib/query';
 import { type SiteBundle, siteFromDrop, siteFromFiles, uploadSite } from '../lib/sites';
 import { Button, buttonClass, Field, formatDate, IconButton, inputClass, PageLoader, StatusText } from '../components/ui';
 import { type ListWindow, scrollParent, VirtualList } from '../components/VirtualList';
-import { CourseSearch } from '../components/CourseSearch';
 import { Sheet } from '../components/Sheet';
 import { HeaderEndActions, HeaderTitle } from '../components/HeaderSlot';
 import { AddSourceSheet, SourceSheet, SourcesSection } from '../components/Sources';
-import { EngineChip } from '../components/EngineChip';
 import { callCard, documentCard, materialCard, modeIcon, pickCards } from '../components/cards';
-import { ago, DocBand, DocCard, IconTile, ListRow, ListSection, PageHero, PillTabs, pillClass } from '../components/page';
+import { DocumentList, documentLook, documentPath, NewDocumentButton } from '../components/DocumentList';
+import { CardBand } from '../components/CardBand';
+import { EditableTitle } from '../components/EditableTitle';
+import { ago, IconTile, ListRow, ListSection, PageHero, PillTabs, pillClass } from '../components/page';
 
 /** The course page's tabs, kept in the address (`?tab=`) so Back returns to the same one. */
 const TABS = [
   { value: 'overview', label: 'Overview' },
   { value: 'material', label: 'Material' },
-  { value: 'homework', label: 'Homework' },
   { value: 'documents', label: 'Documents' },
   { value: 'sessions', label: 'Sessions' },
-  { value: 'papers', label: 'Papers' },
   { value: 'sites', label: 'Sites' },
   { value: 'sources', label: 'Sources' },
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 /** The tabs listed in an order the student picks. */
-type SortedTab = 'material' | 'homework' | 'documents' | 'sites';
-const isSorted = (t: Tab): t is SortedTab => t === 'material' || t === 'homework' || t === 'documents' || t === 'sites';
+type SortedTab = 'material' | 'sites';
+const isSorted = (t: Tab): t is SortedTab => t === 'material' || t === 'sites';
 
 /** By date added, or by name. */
 type Sort = 'newest' | 'oldest' | 'name';
@@ -47,7 +45,7 @@ const SORTS: { value: Sort; label: string }[] = [
   { value: 'name', label: 'Name' },
 ];
 const SORT_KEY = 'course-list-sort';
-const DEFAULT_SORTS: Record<SortedTab, Sort> = { material: 'oldest', homework: 'newest', documents: 'newest', sites: 'newest' };
+const DEFAULT_SORTS: Record<SortedTab, Sort> = { material: 'oldest', sites: 'newest' };
 
 /** Each tab's order, as the student last picked it on this device. */
 function loadSorts(): Record<SortedTab, Sort> {
@@ -99,7 +97,6 @@ export default function CoursePage() {
     localStorage.setItem(SORT_KEY, JSON.stringify(sorts()));
   };
 
-  const [writing, setWriting] = createSignal(false);
   const [addingSource, setAddingSource] = createSignal(false);
   const [openSource, setOpenSource] = createSignal<FetcherRow | null>(null);
   const [dragging, setDragging] = createSignal(false);
@@ -111,24 +108,16 @@ export default function CoursePage() {
   // end it. On the lists the search sticks under the bar.
 
   const [page, setPage] = createSignal<HTMLElement>();
-  const [scroller, setScroller] = createSignal<HTMLElement | null>(null);
   const [scrolled, setScrolled] = createSignal(false);
 
   createEffect(() => {
     const el = page() && scrollParent(page()!);
-    setScroller(el ?? null);
     if (!el) return;
     const onScroll = () => setScrolled(el.scrollTop > 0);
     onScroll();
     el.addEventListener('scroll', onScroll, { passive: true });
     onCleanup(() => el.removeEventListener('scroll', onScroll));
   });
-
-  const write = () => {
-    showTab('material');
-    setWriting(true);
-    scroller()?.scrollTo({ top: 0, behavior: 'smooth' });
-  };
 
   // ── Adding material ────────────────────────────────────────────────────
 
@@ -178,11 +167,12 @@ export default function CoursePage() {
     }
   }
 
-  const newDocument = async (format: 'markdown' | 'tex') => {
-    const uid = auth.userId();
-    if (!uid) return;
-    const id = await createDocument(db, { owner: uid, course: courseId(), format });
-    navigate(`/courses/${params.courseKey}/documents/${idKey(id)}`);
+  const startDocument = async (engine: Engine) => {
+    try {
+      navigate(`/documents/${await newDocument(db, { engine, course: courseId() })}`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'The document could not be made.');
+    }
   };
 
   const removeMaterial = async (id: string, title: string) => {
@@ -223,23 +213,18 @@ export default function CoursePage() {
                 fill-opacity="0.16"
                 aria-hidden="true"
               />
-              <EditableTitle value={c().title} onSave={(title) => db.update('course', c().id, { title })} />
+              <EditableTitle value={c().title} label="Course name" onSave={(title) => db.update('course', c().id, { title })} />
               <CourseSettings course={c()} />
             </div>
           </HeaderTitle>
           <HeaderEndActions>
-            <A href={`/courses/${params.courseKey}/graph`} class={pillClass(true)} aria-label="Knowledge graph" title="Knowledge graph">
-              <Waypoints size={17} stroke-width={1.75} />
-              <span class="hidden lg:inline">Graph</span>
-            </A>
             <AddMaterial
               onFiles={(files) => void addFiles(files)}
-              onWrite={write}
               onSource={() => {
                 showTab('sources');
                 setAddingSource(true);
               }}
-              onDocument={(format) => void newDocument(format)}
+              onDocument={(engine) => void startDocument(engine)}
             />
           </HeaderEndActions>
 
@@ -270,10 +255,7 @@ export default function CoursePage() {
                 fallback={
                   <div class="max-w-3xl">
                     <div class="sticky top-0 z-10 -mx-3 mb-3 mt-6 bg-veil px-3 pb-2 pt-3">
-                      <div class="flex items-start gap-2">
-                        <div class="min-w-0 flex-1">
-                          <CourseSearch courseId={c().id} />
-                        </div>
+                      <div class="flex items-start justify-end gap-2">
                         <Show when={isSorted(tab()) && tab()} keyed>
                           {(t) => <SortPicker value={sorts()[t as SortedTab]} onChange={(sort) => setSort(t as SortedTab, sort)} />}
                         </Show>
@@ -285,12 +267,6 @@ export default function CoursePage() {
                     </div>
 
                     <Switch>
-                      <Match when={tab() === 'homework'}>
-                        <HomeworkSection courseId={c().id} courseKey={params.courseKey ?? ''} sort={sorts().homework} />
-                      </Match>
-                      <Match when={tab() === 'documents'}>
-                        <DocumentsSection courseId={c().id} courseKey={params.courseKey ?? ''} sort={sorts().documents} onNew={(format) => void newDocument(format)} />
-                      </Match>
                       <Match when={tab() === 'sites'}>
                         <SitesSection
                           courseId={c().id}
@@ -311,16 +287,6 @@ export default function CoursePage() {
                             <p class="mx-3 mb-2 shrink-0 break-words rounded-xl bg-danger-soft px-3.5 py-2.5 text-[14px] text-danger">{notice()}</p>
                           </Show>
 
-                          <Show when={writing()}>
-                            <TextMaterialForm
-                              onCancel={() => setWriting(false)}
-                              onSave={async (title, content) => {
-                                setWriting(false);
-                                await addText(title, content, 'markdown');
-                              }}
-                            />
-                          </Show>
-
                           {/* Remounted per course and order, so its live queries never switch in place. */}
                           <Show when={`${courseId()}|${sorts().material}`} keyed>
                             {(key) => {
@@ -338,16 +304,29 @@ export default function CoursePage() {
                   <Show when={notice()}>
                     <p class="mt-6 max-w-3xl break-words rounded-xl bg-danger-soft px-3.5 py-2.5 text-[14px] text-danger">{notice()}</p>
                   </Show>
-                  <CourseOverview course={c()} courseKey={params.courseKey ?? ''} onTab={showTab} onAdd={write} />
+                  <CourseOverview course={c()} courseKey={params.courseKey ?? ''} onTab={showTab} />
                 </Match>
                 <Match when={tab() === 'sessions'}>
                   <div class="mt-8 max-w-3xl">
                     <SessionsSection courseId={c().id} />
                   </div>
                 </Match>
-                <Match when={tab() === 'papers'}>
+                <Match when={tab() === 'documents'}>
                   <div class="mt-8 max-w-3xl">
-                    <PapersSection courseId={c().id} courseTitle={c().title} />
+                    <div class="mb-3 flex justify-end">
+                      <NewDocumentButton course={c().id} quiet label="New document" />
+                    </div>
+                    <Show when={notice()}>
+                      <p class="mb-3 break-words rounded-xl bg-danger-soft px-3.5 py-2.5 text-[14px] text-danger">{notice()}</p>
+                    </Show>
+                    <DocumentList
+                      course={c().id}
+                      empty={
+                        <EmptyTab title="No documents yet" actions={<NewDocumentButton course={c().id} label="New document" />}>
+                          Notes, LaTeX and Typst documents for this course. To answer an exercise sheet, open it under Material and choose Answer.
+                        </EmptyTab>
+                      }
+                    />
                   </div>
                 </Match>
               </Switch>
@@ -359,38 +338,8 @@ export default function CoursePage() {
   );
 }
 
-function EditableTitle(props: { value: string; onSave: (v: string) => void }) {
-  const [editing, setEditing] = createSignal(false);
-  return (
-    <Show
-      when={editing()}
-      fallback={
-        <h1 class="min-w-0 cursor-text truncate text-[16px] font-medium tracking-tight" onClick={() => setEditing(true)} title="Click to rename">
-          {props.value}
-        </h1>
-      }
-    >
-      <input
-        class="-mx-2 h-9 w-full min-w-0 rounded-lg bg-soft px-2 text-[16px] font-medium tracking-tight outline-none"
-        value={props.value}
-        aria-label="Course name"
-        ref={(el) => queueMicrotask(() => el.select())}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-          if (e.key === 'Escape') setEditing(false);
-        }}
-        onBlur={(e) => {
-          const v = e.currentTarget.value.trim();
-          if (v && v !== props.value) props.onSave(v);
-          setEditing(false);
-        }}
-      />
-    </Show>
-  );
-}
-
-/** Upload files, write notes or start a document, from one button in the top bar. */
-function AddMaterial(props: { onFiles: (files: FileList) => void; onWrite: () => void; onSource: () => void; onDocument: (format: 'markdown' | 'tex') => void }) {
+/** Upload material, add a source or start a document, from one button in the top bar. */
+function AddMaterial(props: { onFiles: (files: FileList) => void; onSource: () => void; onDocument: (engine: Engine) => void }) {
   const [open, setOpen] = createSignal(false);
   let input!: HTMLInputElement;
   const item = 'flex h-11 w-full items-center gap-2.5 rounded-xl px-3 text-[15px] hover:bg-soft md:h-10';
@@ -437,79 +386,30 @@ function AddMaterial(props: { onFiles: (files: FileList) => void; onWrite: () =>
             class={item}
             onClick={() => {
               setOpen(false);
-              props.onWrite();
-            }}
-          >
-            <PenLine size={16} stroke-width={1.75} class="text-muted" /> Write notes
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            class={item}
-            onClick={() => {
-              setOpen(false);
               props.onSource();
             }}
           >
             <Radar size={16} stroke-width={1.75} class="text-muted" /> Add a source
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            class={item}
-            onClick={() => {
-              setOpen(false);
-              props.onDocument('markdown');
-            }}
-          >
-            <ScrollText size={16} stroke-width={1.75} class="text-muted" /> New document
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            class={item}
-            onClick={() => {
-              setOpen(false);
-              props.onDocument('tex');
-            }}
-          >
-            <FileCode2 size={16} stroke-width={1.75} class="text-muted" /> New LaTeX document
-          </button>
+          <div class="my-1 border-t border-line" />
+          <For each={(['markdown', 'latex', 'typst'] as const).map((engine) => ({ engine, look: documentLook({ engine }) }))}>
+            {({ engine, look }) => (
+              <button
+                type="button"
+                role="menuitem"
+                class={item}
+                onClick={() => {
+                  setOpen(false);
+                  props.onDocument(engine);
+                }}
+              >
+                <look.icon size={16} stroke-width={1.75} style={{ color: look.color }} /> {engine === 'markdown' ? 'New notes' : `New ${look.label} document`}
+              </button>
+            )}
+          </For>
         </div>
       </Show>
     </div>
-  );
-}
-
-function TextMaterialForm(props: { onSave: (title: string, content: string) => void; onCancel: () => void }) {
-  const [title, setTitle] = createSignal('');
-  const [content, setContent] = createSignal('');
-  return (
-    <form
-      class="mx-3 mb-3 shrink-0 space-y-3 rounded-2xl bg-soft p-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        props.onSave(title().trim(), content());
-      }}
-    >
-      <input class={inputClass} placeholder="Title, e.g. Lecture 4 notes" value={title()} onInput={(e) => setTitle(e.currentTarget.value)} aria-label="Title" required />
-      <textarea
-        class={`${inputClass} min-h-56 resize-y font-mono text-[16px] leading-relaxed sm:text-[13px]`}
-        placeholder="Paste or write your notes. Markdown works: # headings, lists, $math$."
-        value={content()}
-        onInput={(e) => setContent(e.currentTarget.value)}
-        aria-label="Content"
-        required
-      />
-      <div class="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={props.onCancel}>
-          Cancel
-        </Button>
-        <Button type="submit" size="sm" disabled={!title().trim() || !content().trim()}>
-          Add material
-        </Button>
-      </div>
-    </form>
   );
 }
 
@@ -718,66 +618,6 @@ function MaterialList(props: { courseId: string; courseKey: string; sort: Sort; 
   );
 }
 
-/** The course's documents: a proposal, an essay, written with papers beside them. */
-function DocumentsSection(props: { courseId: string; courseKey: string; sort: Sort; onNew: (format: 'markdown' | 'tex') => void }) {
-  const db = useDb<typeof schema>();
-  const documents = useQuery(() => qDocumentList(db, props.courseId));
-  const rows = createMemo(() => sortRows(documents.data() ?? [], props.sort));
-  const remove = async (id: string, title: string) => {
-    if (confirm(`Delete “${title}”? Its text and its list of papers go with it. The papers stay in the course.`)) await db.delete('document', id);
-  };
-  return (
-    <Show
-      when={rows().length > 0}
-      fallback={
-        <Show when={documents.isSettled()}>
-          <EmptyTab
-            title="No documents yet"
-            actions={
-              <>
-                <Button variant="soft" size="sm" onClick={() => props.onNew('markdown')}>
-                  New document
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => props.onNew('tex')}>
-                  New LaTeX document
-                </Button>
-              </>
-            }
-          >
-            Write a proposal or an essay with the papers it draws on beside it.
-          </EmptyTab>
-        </Show>
-      }
-    >
-      <section class="-mx-3">
-        <For each={rows()}>
-          {(d) => (
-            <div class="group flex items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-soft">
-              <A href={`/courses/${props.courseKey}/documents/${idKey(d.id)}`} class="flex min-w-0 flex-1 items-center gap-3">
-                <span class="shrink-0 text-faint">
-                  <ScrollText size={18} stroke-width={1.6} />
-                </span>
-                <span class="min-w-0 flex-1 truncate text-[15px]">{d.title}</span>
-                <span class="shrink-0 text-[13px] text-faint" title={`Added ${formatDate(d.created_at, true)}, edited ${formatDate(d.updated_at, true)}`}>
-                  {formatDate(d.created_at)}
-                </span>
-              </A>
-              <IconButton
-                label={`Delete ${d.title}`}
-                size="sm"
-                class="shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
-                onClick={() => void remove(d.id, d.title)}
-              >
-                <Trash2 size={16} stroke-width={1.75} />
-              </IconButton>
-            </div>
-          )}
-        </For>
-      </section>
-    </Show>
-  );
-}
-
 const sizeLabel = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 /** The course's uploaded static sites, audio and all. */
@@ -870,66 +710,17 @@ function SitesSection(props: {
 }
 
 /** The course's homework: the sheets the student is answering. */
-function HomeworkSection(props: { courseId: string; courseKey: string; sort: Sort }) {
-  const db = useDb<typeof schema>();
-  const homework = useQuery(() => qHomeworkList(db, props.courseId));
-  const rows = createMemo(() => sortRows(homework.data() ?? [], props.sort));
-  const remove = async (id: string, title: string) => {
-    if (confirm(`Delete your answers to “${title}”? The exercise sheet stays in the course.`)) await db.delete('homework', id);
-  };
-  return (
-    <Show
-      when={rows().length > 0}
-      fallback={
-        <Show when={homework.isSettled()}>
-          <EmptyTab title="No homework yet">
-            Open an exercise sheet under Material and choose Answer to work on it part by part. ChatGPT can start one for you too.
-          </EmptyTab>
-        </Show>
-      }
-    >
-      <section class="-mx-3">
-        <For each={rows()}>
-          {(h) => (
-            <div class="group flex items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-soft">
-              <A href={`/courses/${props.courseKey}/homework/${idKey(h.id)}`} class="flex min-w-0 flex-1 items-center gap-3">
-                <span class="shrink-0 text-faint">
-                  <NotebookPen size={18} stroke-width={1.6} />
-                </span>
-                <span class="min-w-0 flex-1 truncate text-[15px]">{h.title}</span>
-                <span class="shrink-0 text-[13px] text-faint" title={`Added ${formatDate(h.created_at, true)}, edited ${formatDate(h.updated_at, true)}`}>
-                  {formatDate(h.created_at)}
-                </span>
-              </A>
-              <IconButton
-                label={`Delete ${h.title}`}
-                size="sm"
-                class="shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
-                onClick={() => void remove(h.id, h.title)}
-              >
-                <Trash2 size={16} stroke-width={1.75} />
-              </IconButton>
-            </div>
-          )}
-        </For>
-      </section>
-    </Show>
-  );
-}
-
 /**
  * A course at a glance: its latest lecture, document and session as cards,
  * then what it holds in folding lists, each leading to its tab.
  */
-function CourseOverview(props: { course: CourseRow; courseKey: string; onTab: (tab: Tab) => void; onAdd: () => void }) {
+function CourseOverview(props: { course: CourseRow; courseKey: string; onTab: (tab: Tab) => void }) {
   const db = useDb<typeof schema>();
   const auth = useAuth();
   const recent = useQuery(() => qMaterialsPage(db, props.course.id, 0, 8, 'desc'));
-  const documents = useQuery(() => qDocumentList(db, props.course.id));
-  const homework = useQuery(() => qHomeworkList(db, props.course.id));
+  const all = useQuery(() => (auth.userId() ? qDocuments(db, auth.userId()!) : null));
+  const docs = createMemo(() => (all.data() ?? []).filter((d) => !d.deleted_at && d.course === props.course.id));
   const calls = useQuery(() => qCourseCalls(db, props.course.id, 6));
-  const papers = useQuery(() => (auth.userId() ? qCloudPapers(db, auth.userId()!) : null));
-  const filed = () => (papers.data() ?? []).filter((p) => !p.deleted_at && p.course === props.course.id);
 
   const cards = createMemo(() =>
     pickCards([
@@ -937,29 +728,28 @@ function CourseOverview(props: { course: CourseRow; courseKey: string; onTab: (t
         .filter((m) => m.status === 'ready')
         .slice(0, 2)
         .map((m) => materialCard(m, m.kind === 'pdf' && m.page_count ? `PDF · ${m.page_count} pages` : `Added ${ago(m.created_at)}`)),
-      (documents.data() ?? []).slice(0, 1).map((d) => documentCard(d, `Document · edited ${ago(d.updated_at)}`)),
+      docs()
+        .slice(0, 2)
+        .map((d) => documentCard(d, `${documentLook(d).label} · edited ${ago(d.updated_at)}`)),
       (calls.data() ?? [])
         .filter((c) => c.recap)
         .slice(0, 1)
         .map((c) => callCard(c, props.course.title, `Session · ${ago(c.started_at)}`)),
     ]),
   );
-  const settled = () => recent.isSettled() && documents.isSettled() && homework.isSettled() && calls.isSettled();
   const empty = () =>
-    settled() && !(recent.data() ?? []).length && !(documents.data() ?? []).length && !(homework.data() ?? []).length && !(calls.data() ?? []).length && !filed().length;
-  const all = (tab: Tab, label: string) => (
+    recent.isSettled() && calls.isSettled() && !all.isLoading() && !(recent.data() ?? []).length && !docs().length && !(calls.data() ?? []).length;
+  const allOf = (tab: Tab, label: string) => (
     <button type="button" class="text-[14px] text-faint transition-colors hover:text-fg" onClick={() => props.onTab(tab)}>
       {label}
     </button>
   );
-  const icon = (kind: string, el: JSX.Element) => <span style={{ color: kindColor(kind) }}>{el}</span>;
+  const tinted = (color: string, el: JSX.Element) => <span style={{ color }}>{el}</span>;
 
   return (
     <>
       <Show when={cards().length > 0}>
-        <DocBand label="Latest in this course">
-          <For each={cards()}>{(c) => <DocCard {...c} />}</For>
-        </DocBand>
+        <CardBand label="Latest in this course" items={cards()} />
       </Show>
 
       <Show when={empty()}>
@@ -967,28 +757,24 @@ function CourseOverview(props: { course: CourseRow; courseKey: string; onTab: (t
           <EmptyTab
             title={
               <>
-                <span class="sm:hidden">No lecture material yet</span>
+                <span class="sm:hidden">Nothing here yet</span>
                 <span class="max-sm:hidden">Drop lecture files here</span>
               </>
             }
-            actions={
-              <Button variant="soft" size="sm" onClick={props.onAdd}>
-                Write notes
-              </Button>
-            }
+            actions={<NewDocumentButton course={props.course.id} label="New document" />}
           >
-            PDF slides and scripts, LaTeX, Markdown or text notes. Or add them with + Add.
+            PDF slides and scripts, LaTeX, Markdown or text notes become the course's material. Or add them with + Add.
           </EmptyTab>
         </div>
       </Show>
 
       <Show when={(recent.data() ?? []).length > 0}>
-        <ListSection id="course-lectures" title="Lectures" end={all('material', 'All material')}>
+        <ListSection id="course-lectures" title="Material" end={allOf('material', 'All material')}>
           <For each={recent.data() ?? []}>
             {(m) => (
               <ListRow
                 href={`/courses/${props.courseKey}/materials/${idKey(m.id)}`}
-                icon={icon(m.kind, m.kind === 'tex' ? <FileCode2 size={20} stroke-width={1.6} /> : <FileText size={20} stroke-width={1.6} />)}
+                icon={tinted(kindColor(m.kind), m.kind === 'tex' ? <FileCode2 size={20} stroke-width={1.6} /> : <FileText size={20} stroke-width={1.6} />)}
                 label={m.title}
                 meta={m.status === 'ready' ? ago(m.created_at) : m.status === 'failed' ? 'Needs a fix' : 'Processing'}
               />
@@ -997,56 +783,27 @@ function CourseOverview(props: { course: CourseRow; courseKey: string; onTab: (t
         </ListSection>
       </Show>
 
-      <Show when={(homework.data() ?? []).length > 0}>
-        <ListSection id="course-homework" title="Homework" end={all('homework', 'All homework')}>
-          <For each={(homework.data() ?? []).slice(0, 8)}>
-            {(h) => (
-              <ListRow
-                href={`/courses/${props.courseKey}/homework/${idKey(h.id)}`}
-                icon={icon('homework', <NotebookPen size={20} stroke-width={1.6} />)}
-                label={h.title}
-                meta={ago(h.updated_at)}
-              />
-            )}
-          </For>
-        </ListSection>
-      </Show>
-
-      <Show when={(documents.data() ?? []).length > 0}>
-        <ListSection id="course-documents" title="Documents" end={all('documents', 'All documents')}>
-          <For each={(documents.data() ?? []).slice(0, 8)}>
-            {(d) => (
-              <ListRow
-                href={`/courses/${props.courseKey}/documents/${idKey(d.id)}`}
-                icon={icon('document', d.format === 'tex' ? <FileCode2 size={20} stroke-width={1.6} /> : <PenLine size={20} stroke-width={1.6} />)}
-                label={d.title}
-                meta={ago(d.updated_at)}
-              />
-            )}
+      <Show when={docs().length > 0}>
+        <ListSection id="course-documents" title="Documents" end={allOf('documents', 'All documents')}>
+          <For each={docs().slice(0, 8)}>
+            {(d) => {
+              const look = documentLook(d);
+              return <ListRow href={documentPath(d.id)} icon={tinted(look.color, <look.icon size={20} stroke-width={1.6} />)} label={d.name} meta={ago(d.updated_at)} />;
+            }}
           </For>
         </ListSection>
       </Show>
 
       <Show when={(calls.data() ?? []).length > 0}>
-        <ListSection id="course-sessions" title="Sessions" end={all('sessions', 'All sessions')}>
+        <ListSection id="course-sessions" title="Sessions" end={allOf('sessions', 'All sessions')}>
           <For each={calls.data() ?? []}>
             {(c) => (
               <ListRow
                 href={`/calls/${idKey(c.id)}`}
-                icon={icon('session', modeIcon(c.mode, { size: 20, 'stroke-width': 1.6 }))}
+                icon={tinted(kindColor('session'), modeIcon(c.mode, { size: 20, 'stroke-width': 1.6 }))}
                 label={`${modeLabel(c.mode)}: ${c.material?.title ?? 'Whole course'}`}
                 meta={ago(c.started_at)}
               />
-            )}
-          </For>
-        </ListSection>
-      </Show>
-
-      <Show when={filed().length > 0}>
-        <ListSection id="course-papers" title="Papers" end={all('papers', 'All papers')}>
-          <For each={filed()}>
-            {(p) => (
-              <ListRow href={`/papers/${idKey(p.id)}`} icon={icon('paper', <ScrollText size={20} stroke-width={1.6} />)} label={p.name} meta={ago(p.updated_at)} />
             )}
           </For>
         </ListSection>
@@ -1099,138 +856,5 @@ function SessionsSection(props: { courseId: string }) {
         </For>
       </section>
     </Show>
-  );
-}
-
-/**
- * The papers filed under the course: the ones Oyl on the Mac syncs, filed
- * here on the web. Any other synced paper can be filed here, or taken out.
- */
-function PapersSection(props: { courseId: string; courseTitle: string }) {
-  const db = useDb<typeof schema>();
-  const auth = useAuth();
-  const papers = useQuery(() => (auth.userId() ? qCloudPapers(db, auth.userId()!) : null));
-  const courses = useQuery(() => (auth.userId() ? qCourses(db, auth.userId()!) : null));
-  // Removed from the cloud on a Mac: kept for a restore, not listed.
-  const live = () => (papers.data() ?? []).filter((p) => !p.deleted_at);
-  const filed = () => live().filter((p) => p.course === props.courseId);
-  const others = () => live().filter((p) => p.course !== props.courseId);
-  const courseTitle = (id: string | null | undefined) => (courses.data() ?? []).find((c) => c.id === id)?.title;
-  const [picking, setPicking] = createSignal(false);
-  const [busy, setBusy] = createSignal<string | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
-
-  const file = async (paperId: string, course: string | null) => {
-    setBusy(paperId);
-    setError(null);
-    try {
-      await setPaperCourse(db, paperId, course);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'The paper could not be filed.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <>
-      <Show when={error()}>
-        <p class="mb-3 break-words rounded-xl bg-danger-soft px-3.5 py-2.5 text-[14px] text-danger">{error()}</p>
-      </Show>
-      <Show
-        when={filed().length > 0}
-        fallback={
-          <Show when={!papers.isLoading()}>
-            <EmptyTab
-              title="No papers in this course yet"
-              actions={
-                <Button variant="soft" size="sm" onClick={() => setPicking(true)}>
-                  Add a paper
-                </Button>
-              }
-            >
-              The papers you write in Oyl on your Mac, filed under this course. Write in them here: your Mac and this page follow each other.
-            </EmptyTab>
-          </Show>
-        }
-      >
-        <section class="-mx-3">
-          <For each={filed()}>
-            {(p) => (
-              <div class="group flex items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-soft">
-                <A href={`/papers/${idKey(p.id)}`} class="flex min-w-0 flex-1 items-center gap-3">
-                  <ScrollText size={18} stroke-width={1.6} class="shrink-0" style={{ color: kindColor('paper') }} />
-                  <span class="min-w-0 flex-1">
-                    <span class="flex min-w-0 items-center gap-2">
-                      <span class="truncate text-[15px]">{p.name}</span>
-                      <EngineChip engine={p.engine} />
-                    </span>
-                    <span class="mt-0.5 block truncate text-[13px] text-muted">
-                      <span class="font-mono text-[12px]">{p.main}</span>
-                      <Show when={p.head} fallback={<span>, not synced yet</span>}>
-                        <Show when={authorLabel(p.updated_by)}>{(who) => <span>, from {who()}</span>}</Show>
-                      </Show>
-                    </span>
-                  </span>
-                  <span class="shrink-0 text-[13px] text-faint">{formatDate(p.updated_at)}</span>
-                </A>
-                <IconButton
-                  label={`Take ${p.name} out of ${props.courseTitle}`}
-                  size="sm"
-                  class="shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
-                  disabled={busy() === p.id}
-                  onClick={() => void file(p.id, null)}
-                >
-                  <FolderMinus size={16} stroke-width={1.75} />
-                </IconButton>
-              </div>
-            )}
-          </For>
-        </section>
-        <Button variant="soft" size="sm" class="mt-3" onClick={() => setPicking(true)}>
-          <Plus size={15} stroke-width={1.9} /> Add a paper
-        </Button>
-      </Show>
-
-      <Show when={picking()}>
-        <Sheet title="Add a paper" subtitle={`File one of your synced papers under ${props.courseTitle}.`} maxWidth="30rem" onClose={() => setPicking(false)}>
-          {(close) => (
-            <Show
-              when={others().length > 0}
-              fallback={
-                <p class="py-6 text-center text-[15px] text-muted">
-                  No other papers yet. Turn on sync for a paper in Oyl on your Mac and it shows up here.
-                </p>
-              }
-            >
-              <ul class="-mx-2">
-                <For each={others()}>
-                  {(p) => (
-                    <li>
-                      <button
-                        type="button"
-                        class="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-soft disabled:opacity-50"
-                        disabled={busy() !== null}
-                        onClick={async () => {
-                          await file(p.id, props.courseId);
-                          if (!error()) close();
-                        }}
-                      >
-                        <ScrollText size={18} stroke-width={1.6} class="shrink-0" style={{ color: kindColor('paper') }} />
-                        <span class="min-w-0 flex-1">
-                          <span class="block truncate text-[15px]">{p.name}</span>
-                          <span class="block truncate text-[13px] text-muted">{courseTitle(p.course) ? `In ${courseTitle(p.course)}` : 'Not in a course'}</span>
-                        </span>
-                        <EngineChip engine={p.engine} />
-                      </button>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-          )}
-        </Sheet>
-      </Show>
-    </>
   );
 }

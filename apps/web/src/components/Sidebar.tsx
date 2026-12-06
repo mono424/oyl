@@ -13,10 +13,8 @@ import {
   LogOut,
   type LucideProps,
   Moon,
-  NotebookPen,
   PenLine,
   Plus,
-  ScrollText,
   Search,
   Settings2,
   SquarePen,
@@ -47,10 +45,8 @@ const MATERIAL_PATH = /^\/courses\/([^/]+)\/materials\/([^/]+)\/?$/;
 /** What a course holds, under its name in the sidebar: the course page's tabs. */
 export const COURSE_SECTIONS: { value: string; label: string; icon: Component<LucideProps> }[] = [
   { value: 'material', label: 'Material', icon: FileText },
-  { value: 'homework', label: 'Homework', icon: NotebookPen },
   { value: 'documents', label: 'Documents', icon: PenLine },
   { value: 'sessions', label: 'Sessions', icon: AudioLines },
-  { value: 'papers', label: 'Papers', icon: ScrollText },
 ];
 
 /** Text for a material that is not ready, as the sidebar lists it. */
@@ -140,6 +136,9 @@ export function Sidebar(props: { open: boolean; onClose: () => void; onSearch: (
           <Group id="workspace" title="Workspace">
             <A href="/" class={navClass(location.pathname === '/')} end>
               <House size={19} stroke-width={1.6} class="shrink-0" /> Home
+            </A>
+            <A href="/documents" class={navClass(location.pathname === '/documents' || location.pathname.startsWith('/documents/'))}>
+              <PenLine size={19} stroke-width={1.6} class="shrink-0" /> Documents
             </A>
             <A href="/settings" class={navClass(location.pathname === '/settings')}>
               <Settings2 size={19} stroke-width={1.6} class="shrink-0" /> Settings

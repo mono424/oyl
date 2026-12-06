@@ -98,13 +98,9 @@ apps:
       # Routes served publicly on oyl.stg.spky.cloud. Everything else,
       # the job paths included, is reachable only through jobs.
       expose:
-        # Course search: results shown as the student types.
-        - /api/courses/*
         # PDF upload (the file is the request body) and the viewer's download.
         - /api/materials/*
         - /api/fetchers/*
-        - /api/answers/*
-        - /api/documents/*
         - /api/sites/*
         # A key for the student's own scripts, made in Settings.
         - /api/keys
@@ -118,9 +114,8 @@ apps:
         - /.well-known/oauth*
         # The MCP server AI clients call.
         - /mcp
-        # Images inside lectures and answers: <img> cannot send the session token.
+        # Images inside lectures: <img> cannot send the session token.
         - /material-assets/*
-        - /answer-images/*
         # Uploaded sites, by unguessable id: a page cannot send the session token.
         - /site-files/*
     env:
@@ -145,6 +140,12 @@ schedules:
     every: 10m
     backend: api
     route: /jobs/graphs/backfill
+  # Old documents and homework moving into documents (docs/documents.md), a
+  # few a run; nothing to do once they all moved.
+  documents-migrate:
+    every: 10m
+    backend: api
+    route: /jobs/documents/migrate
   # Sources (bCourses, course websites) that are due for their check.
   fetchers-tick:
     every: 15m

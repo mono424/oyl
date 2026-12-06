@@ -93,6 +93,20 @@ paths:
       responses:
         '200':
           description: The number of builds started.
+  /jobs/documents/migrate:
+    post:
+      summary: >-
+        Move a few of the old documents and homework into documents
+        (docs/documents.md, apps/api/src/migrate-documents.ts). Run by the
+        `documents-migrate` schedule; nothing to do once all moved.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: How many moved, which failed, and how many are left.
   /jobs/materials/progress:
     post:
       summary: Record the last lecture section the student reached.

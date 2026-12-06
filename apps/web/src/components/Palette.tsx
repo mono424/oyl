@@ -1,7 +1,7 @@
 import { useNavigate } from '@solidjs/router';
 import { type Component, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { useDb, useQuery } from '@spooky-sync/client-solid';
-import { Folder, House, LayoutGrid, type LucideProps, Search, Settings2 } from 'lucide-solid';
+import { Folder, House, LayoutGrid, type LucideProps, PenLine, Search, Settings2 } from 'lucide-solid';
 import type { schema } from '../schema.gen';
 import { useAuth } from '../lib/auth';
 import { idKey } from '../lib/ids';
@@ -26,6 +26,7 @@ export function Palette(props: { onClose: () => void }) {
 
   const items = createMemo<Item[]>(() => [
     { id: 'home', label: 'Home', href: '/', icon: House },
+    { id: 'documents', label: 'Documents', href: '/documents', icon: PenLine },
     ...(courses.data() ?? []).flatMap((c): Item[] => {
       const key = idKey(c.id);
       return [
