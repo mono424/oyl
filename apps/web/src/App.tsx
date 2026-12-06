@@ -40,6 +40,9 @@ function Layout(props: RouteSectionProps) {
   );
 }
 
+/** Whether a key goes to text being written: a field or an editor. */
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || !!t.closest('input, textarea, select, [contenteditable], .cm-editor'));
+
 /** Sidebar, bar and page. A page in focus (an editor) hides the sidebar. */
 function Frame(props: ParentProps) {
   const location = useLocation();
@@ -51,13 +54,13 @@ function Frame(props: ParentProps) {
   const folded = () => focused() || !sideOpen();
   createEffect(on(() => location.pathname, () => setMenuOpen(false)));
 
-  // ⌘K (Ctrl+K) searches from anywhere; ⌘\ folds the sidebar.
+  // ⌘K (Ctrl+K) searches from anywhere; ⌘B folds the sidebar, except while typing, where it stays bold.
   const onKey = (e: KeyboardEvent) => {
     if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
     if (e.key.toLowerCase() === 'k') {
       e.preventDefault();
       setSearching((v) => !v);
-    } else if (e.key === '\\' && !focused()) {
+    } else if (e.key.toLowerCase() === 'b' && !focused() && !typing(e.target)) {
       e.preventDefault();
       toggleSide();
     }
