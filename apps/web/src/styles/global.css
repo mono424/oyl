@@ -63,10 +63,8 @@
   --paper: #ffffff;
   /* A document's page on a band of cards: paper in both themes. */
   --sheet: #ffffff;
-  --sheet-edge: #e6e6e9;
   --sheet-ink: #1c1c1e;
   --sheet-muted: #6e6e73;
-  --sheet-line: rgb(0 0 0 / 0.08);
   --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 22px -14px rgb(0 0 0 / 0.22);
   --selection: rgb(239 98 35 / 0.18);
   --overlay: rgb(0 0 0 / 0.18);
@@ -109,12 +107,10 @@
   --success: #6fd29a;
   --success-soft: rgb(111 210 154 / 0.16);
   --paper: #fcfbf8;
-  /* A dark page with a hairline edge, so a row of pages does not glare on the dark window. */
+  /* A dark page, so a row of pages does not glare on the dark window. */
   --sheet: #242427;
-  --sheet-edge: rgb(255 255 255 / 0.08);
   --sheet-ink: #ececed;
   --sheet-muted: #9d9da3;
-  --sheet-line: rgb(255 255 255 / 0.08);
   --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.25);
   --selection: rgb(244 122 67 / 0.3);
   --overlay: rgb(0 0 0 / 0.45);
@@ -155,7 +151,6 @@
   --color-sheet: var(--sheet);
   --color-sheet-ink: var(--sheet-ink);
   --color-sheet-muted: var(--sheet-muted);
-  --color-sheet-line: var(--sheet-line);
 
   --shadow-card: var(--shadow-card);
   --shadow-raised: var(--shadow-raised);
@@ -461,7 +456,7 @@ input, textarea { caret-color: var(--accent); }
 .doc-fade h5 { margin: 1.1rem 0 0.55rem; font-size: 10.5px; font-weight: 500; color: var(--sheet-muted); }
 .doc-fade p { margin: 0 0 0.85rem; }
 .doc-fade ul { margin: 0 0 0.85rem; padding-left: 0.95rem; list-style: disc; }
-/* A card is a page: US Letter proportions, a sheet with a hairline edge and a lifted shadow. */
+/* A card is a page: US Letter proportions, a sheet with a lifted shadow and no edge. */
 .doc-page {
   position: relative;
   aspect-ratio: 8.5 / 11;
@@ -469,8 +464,6 @@ input, textarea { caret-color: var(--accent); }
   border-radius: 6px;
   background: var(--sheet);
   color: var(--sheet-ink);
-  outline: 1px solid var(--sheet-edge);
-  outline-offset: -1px;
   box-shadow: var(--shadow-sheet);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
@@ -478,9 +471,9 @@ input, textarea { caret-color: var(--accent); }
 /* A week of the course overview: lectures as rows of pages on one band. */
 .week-band { margin-inline: -1rem; padding: 1.5rem 1rem 0.25rem; background: var(--band); }
 @media (min-width: 640px) { .week-band { margin-inline: -2rem; padding: 2rem 2rem 0.5rem; border-radius: 22px; } }
-@media (min-width: 1100px) { .week-band { margin-inline: -3rem; padding: 2.25rem 3rem 0.5rem; } }
+@media (min-width: 1024px) { .week-band { margin-inline: 0 -2rem; } }
 /* Sheets behind a card that holds more than one page. */
-.doc-sheet { position: absolute; inset: 0; border-radius: 6px; background: var(--sheet); outline: 1px solid var(--sheet-edge); outline-offset: -1px; box-shadow: var(--shadow-sheet); filter: brightness(0.96); }
+.doc-sheet { position: absolute; inset: 0; border-radius: 6px; background: var(--sheet); box-shadow: var(--shadow-sheet); filter: brightness(0.96); }
 .doc-sheet.one { transform: translate(-6px, 5px) rotate(-2.2deg); }
 .doc-sheet.two { transform: translate(5px, -4px) rotate(1.6deg); }
 

@@ -94,8 +94,6 @@ export type DocCardProps = {
   /** More than one: sheets stack behind the card, the count in a badge. */
   count?: number | null;
   countLabel?: string;
-  /** A color the page's edge takes on, to mark the lecture a row is about. */
-  frame?: string;
 };
 
 /** A document as a card: its icon, title and when, then its first lines fading out. */
@@ -110,13 +108,11 @@ export function DocCard(props: DocCardProps) {
       <A
         href={props.href}
         class="doc-page z-[1] block px-5 pt-5"
-        style={props.frame ? { 'outline-color': `color-mix(in srgb, ${props.frame} 40%, var(--sheet-edge))` } : undefined}
       >
-        <span class="doc-icon flex text-accent">{props.icon}</span>
-        <h3 class="doc-title mt-3.5 line-clamp-2 break-words pr-3 text-[16px] font-medium leading-tight tracking-[-0.015em]">{props.title}</h3>
-        <p class="doc-meta mt-2 truncate text-[11px] text-sheet-muted">{props.meta}</p>
-        <div class="doc-rule mt-3.5 h-px bg-sheet-line" aria-hidden="true" />
-        <div class="doc-fade mt-3.5 break-words text-[10.5px] leading-normal text-sheet-muted">
+        <span class="flex text-accent">{props.icon}</span>
+        <h3 class="mt-3.5 line-clamp-2 break-words pr-3 text-[16px] font-medium leading-tight tracking-[-0.015em]">{props.title}</h3>
+        <p class="mt-2 truncate text-[11px] text-sheet-muted">{props.meta}</p>
+        <div class="doc-fade mt-[18px] break-words text-[10.5px] leading-normal text-sheet-muted">
           <For each={props.blocks}>
             {(b) => (
               <Switch>
