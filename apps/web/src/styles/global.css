@@ -109,13 +109,13 @@
   --success: #6fd29a;
   --success-soft: rgb(111 210 154 / 0.16);
   --paper: #fcfbf8;
-  /* Dimmed and warm, so a row of pages does not glare on the dark window. */
-  --sheet: #e9e7e1;
-  --sheet-edge: transparent;
-  --sheet-ink: #232220;
-  --sheet-muted: #6b6862;
-  --sheet-line: rgb(0 0 0 / 0.09);
-  --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 26px -12px rgb(0 0 0 / 0.75);
+  /* A dark page with a hairline edge, so a row of pages does not glare on the dark window. */
+  --sheet: #242427;
+  --sheet-edge: rgb(255 255 255 / 0.08);
+  --sheet-ink: #ececed;
+  --sheet-muted: #9d9da3;
+  --sheet-line: rgb(255 255 255 / 0.08);
+  --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.25);
   --selection: rgb(244 122 67 / 0.3);
   --overlay: rgb(0 0 0 / 0.45);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.25);
@@ -461,7 +461,7 @@ input, textarea { caret-color: var(--accent); }
 .doc-fade h5 { margin: 1.1rem 0 0.55rem; font-size: 10.5px; font-weight: 500; color: var(--sheet-muted); }
 .doc-fade p { margin: 0 0 0.85rem; }
 .doc-fade ul { margin: 0 0 0.85rem; padding-left: 0.95rem; list-style: disc; }
-/* A card is a page: US Letter proportions, paper in both themes, a lifted shadow and a folded corner. */
+/* A card is a page: US Letter proportions, a sheet with a hairline edge and a lifted shadow. */
 .doc-page {
   position: relative;
   aspect-ratio: 8.5 / 11;
@@ -475,19 +475,11 @@ input, textarea { caret-color: var(--accent); }
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 .doc-page:hover { transform: translateY(-2px); }
-.doc-page::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 24px;
-  height: 24px;
-  background: linear-gradient(225deg, var(--band) 50%, color-mix(in srgb, var(--sheet-ink) 9%, var(--sheet)) 50%);
-  border-bottom-left-radius: 5px;
-  box-shadow: -1px 1px 2px rgb(0 0 0 / 0.14);
-}
+/* The small page beside a lecture on the course page (CourseTimeline.tsx). */
+.doc-page-sm .doc-fade h4, .doc-page-sm .doc-fade h5 { font-size: 8px; margin-bottom: 0.4rem; }
+.doc-page-sm .doc-fade p { margin-bottom: 0.5rem; }
 /* Sheets behind a card that holds more than one page. */
-.doc-sheet { position: absolute; inset: 0; border-radius: 6px; background: var(--sheet); box-shadow: var(--shadow-sheet); filter: brightness(0.96); }
+.doc-sheet { position: absolute; inset: 0; border-radius: 6px; background: var(--sheet); outline: 1px solid var(--sheet-edge); outline-offset: -1px; box-shadow: var(--shadow-sheet); filter: brightness(0.96); }
 .doc-sheet.one { transform: translate(-6px, 5px) rotate(-2.2deg); }
 .doc-sheet.two { transform: translate(5px, -4px) rotate(1.6deg); }
 

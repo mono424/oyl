@@ -10,16 +10,16 @@ import { reindexMaterial } from '../lib/jobs';
 import { idKey, newId, whenSynced } from '../lib/ids';
 import { courseColor, kindColor } from '../lib/palette';
 import { modeLabel, viaLabel } from '../lib/modes';
-import { qCourseCalls, qDocuments, qMaterials, qMaterialsPage, qSiteList, useCourse } from '../lib/query';
+import { qCourseCalls, qMaterials, qMaterialsPage, qSiteList, useCourse } from '../lib/query';
 import { type SiteBundle, siteFromDrop, siteFromFiles, uploadSite } from '../lib/sites';
 import { Button, buttonClass, formatDate, IconButton, PageLoader, StatusText } from '../components/ui';
 import { type ListWindow, scrollParent, VirtualList } from '../components/VirtualList';
 import { HeaderEndActions, HeaderTitle } from '../components/HeaderSlot';
-import { callCard, documentCard, materialCard, modeIcon, pickCards } from '../components/cards';
-import { DocumentList, documentLook, documentPath, NewDocumentButton } from '../components/DocumentList';
-import { CardBand } from '../components/CardBand';
+import { modeIcon } from '../components/cards';
+import { DocumentList, documentLook, NewDocumentButton } from '../components/DocumentList';
+import { CourseTimeline } from '../components/CourseTimeline';
 import { EditableTitle } from '../components/EditableTitle';
-import { ago, IconTile, ListRow, ListSection, PageHero, PillTabs, pillClass } from '../components/page';
+import { IconTile, PageHero, PillTabs, pillClass } from '../components/page';
 
 /** The course page's tabs, kept in the address (`?tab=`) so Back returns to the same one. */
 const TABS = [
@@ -287,7 +287,7 @@ export default function CoursePage() {
                   <Show when={notice()}>
                     <p class="mt-6 max-w-3xl break-words rounded-xl bg-danger-soft px-3.5 py-2.5 text-[14px] text-danger">{notice()}</p>
                   </Show>
-                  <CourseOverview course={c()} courseKey={params.courseKey ?? ''} onTab={showTab} />
+                  <CourseOverview course={c()} courseKey={params.courseKey ?? ''} />
                 </Match>
                 <Match when={tab() === 'sessions'}>
                   <div class="mt-8 max-w-3xl">
@@ -615,50 +615,13 @@ function SitesSection(props: {
   );
 }
 
-/** The course's homework: the sheets the student is answering. */
-/**
- * A course at a glance: its latest lecture, document and session as cards,
- * then what it holds in folding lists, each leading to its tab.
- */
-function CourseOverview(props: { course: CourseRow; courseKey: string; onTab: (tab: Tab) => void }) {
-  const db = useDb<typeof schema>();
-  const auth = useAuth();
-  const recent = useQuery(() => qMaterialsPage(db, props.course.id, 0, 8, 'desc'));
-  const all = useQuery(() => (auth.userId() ? qDocuments(db, auth.userId()!) : null));
-  const docs = createMemo(() => (all.data() ?? []).filter((d) => !d.deleted_at && d.course === props.course.id));
-  const calls = useQuery(() => qCourseCalls(db, props.course.id, 6));
-
-  const cards = createMemo(() =>
-    pickCards([
-      (recent.data() ?? [])
-        .filter((m) => m.status === 'ready')
-        .slice(0, 2)
-        .map((m) => materialCard(m, m.kind === 'pdf' && m.page_count ? `PDF · ${m.page_count} pages` : `Added ${ago(m.created_at)}`)),
-      docs()
-        .slice(0, 2)
-        .map((d) => documentCard(d, `${documentLook(d).label} · edited ${ago(d.updated_at)}`)),
-      (calls.data() ?? [])
-        .filter((c) => c.recap)
-        .slice(0, 1)
-        .map((c) => callCard(c, props.course.title, `Session · ${ago(c.started_at)}`)),
-    ]),
-  );
-  const empty = () =>
-    recent.isSettled() && calls.isSettled() && !all.isLoading() && !(recent.data() ?? []).length && !docs().length && !(calls.data() ?? []).length;
-  const allOf = (tab: Tab, label: string) => (
-    <button type="button" class="text-[14px] text-faint transition-colors hover:text-fg" onClick={() => props.onTab(tab)}>
-      {label}
-    </button>
-  );
-  const tinted = (color: string, el: JSX.Element) => <span style={{ color }}>{el}</span>;
-
+/** A course at a glance: lecture by lecture, newest week first (components/CourseTimeline.tsx). */
+function CourseOverview(props: { course: CourseRow; courseKey: string }) {
   return (
-    <>
-      <Show when={cards().length > 0}>
-        <CardBand label="Latest in this course" items={cards()} />
-      </Show>
-
-      <Show when={empty()}>
+    <CourseTimeline
+      courseId={props.course.id}
+      courseKey={props.courseKey}
+      empty={
         <div class="mt-10 max-w-3xl">
           <EmptyTab
             title={
@@ -672,49 +635,8 @@ function CourseOverview(props: { course: CourseRow; courseKey: string; onTab: (t
             PDF slides and scripts, LaTeX, Markdown or text notes become the course's material. Or add them with + Add.
           </EmptyTab>
         </div>
-      </Show>
-
-      <Show when={(recent.data() ?? []).length > 0}>
-        <ListSection id="course-lectures" title="Material" end={allOf('material', 'All material')}>
-          <For each={recent.data() ?? []}>
-            {(m) => (
-              <ListRow
-                href={`/courses/${props.courseKey}/materials/${idKey(m.id)}`}
-                icon={tinted(kindColor(m.kind), m.kind === 'tex' ? <FileCode2 size={20} stroke-width={1.6} /> : <FileText size={20} stroke-width={1.6} />)}
-                label={m.title}
-                meta={m.status === 'ready' ? ago(m.created_at) : m.status === 'failed' ? 'Needs a fix' : 'Processing'}
-              />
-            )}
-          </For>
-        </ListSection>
-      </Show>
-
-      <Show when={docs().length > 0}>
-        <ListSection id="course-documents" title="Documents" end={allOf('documents', 'All documents')}>
-          <For each={docs().slice(0, 8)}>
-            {(d) => {
-              const look = documentLook(d);
-              return <ListRow href={documentPath(d.id)} icon={tinted(look.color, <look.icon size={20} stroke-width={1.6} />)} label={d.name} meta={ago(d.updated_at)} />;
-            }}
-          </For>
-        </ListSection>
-      </Show>
-
-      <Show when={(calls.data() ?? []).length > 0}>
-        <ListSection id="course-sessions" title="Sessions" end={allOf('sessions', 'All sessions')}>
-          <For each={calls.data() ?? []}>
-            {(c) => (
-              <ListRow
-                href={`/calls/${idKey(c.id)}`}
-                icon={tinted(kindColor('session'), modeIcon(c.mode, { size: 20, 'stroke-width': 1.6 }))}
-                label={`${modeLabel(c.mode)}: ${c.material?.title ?? 'Whole course'}`}
-                meta={ago(c.started_at)}
-              />
-            )}
-          </For>
-        </ListSection>
-      </Show>
-    </>
+      }
+    />
   );
 }
 
