@@ -1,6 +1,6 @@
 import { A } from '@solidjs/router';
 import { Show } from 'solid-js';
-import { Menu, X } from 'lucide-solid';
+import { Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-solid';
 import { HeaderEndSlot, HeaderSlot, HeaderTitleSlot, useFocused, useHeaderTitleUsed } from './HeaderSlot';
 
 /** Oyl's mark: the glass tile with its drop (assets/logo.png). */
@@ -21,7 +21,7 @@ export function ChatGPTMark(props: { size: number; class?: string }) {
  * The bar at the top of the page's pane: the page's title (or Oyl's name),
  * its controls, and its actions at the end. On phones it opens the sidebar.
  */
-export function TopBar(props: { onMenu: () => void; menuOpen: boolean }) {
+export function TopBar(props: { onMenu: () => void; menuOpen: boolean; sideOpen: boolean; onSide: () => void }) {
   const titled = useHeaderTitleUsed();
   const focused = useFocused();
 
@@ -38,6 +38,17 @@ export function TopBar(props: { onMenu: () => void; menuOpen: boolean }) {
           onClick={props.onMenu}
         >
           {props.menuOpen ? <X size={20} stroke-width={1.75} /> : <Menu size={20} stroke-width={1.75} />}
+        </button>
+        <button
+          type="button"
+          class="-ml-1.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-soft hover:text-fg md:inline-flex"
+          aria-label={props.sideOpen ? 'Hide sidebar' : 'Show sidebar'}
+          title={`${props.sideOpen ? 'Hide' : 'Show'} sidebar (⌘\\)`}
+          aria-expanded={props.sideOpen}
+          aria-controls="app-navigation"
+          onClick={props.onSide}
+        >
+          {props.sideOpen ? <PanelLeftClose size={18} stroke-width={1.75} /> : <PanelLeftOpen size={18} stroke-width={1.75} />}
         </button>
       </Show>
       <Show when={!titled()}>

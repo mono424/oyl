@@ -7,6 +7,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ChatGPTGuideProvider } from './components/ChatGPTGuide';
 import { HeaderSlotProvider, useFocused } from './components/HeaderSlot';
 import { Palette } from './components/Palette';
+import { createFold } from './components/page';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { Loader } from './components/ui';
@@ -45,13 +46,20 @@ function Frame(props: ParentProps) {
   const focused = useFocused();
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [searching, setSearching] = createSignal(false);
+  // On wide screens the student can fold the sidebar away (remembered on this device).
+  const [sideOpen, toggleSide] = createFold('app-sidebar');
+  const folded = () => focused() || !sideOpen();
   createEffect(on(() => location.pathname, () => setMenuOpen(false)));
 
-  // ⌘K (Ctrl+K) searches from anywhere.
+  // ⌘K (Ctrl+K) searches from anywhere; ⌘\ folds the sidebar.
   const onKey = (e: KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    if (e.key.toLowerCase() === 'k') {
       e.preventDefault();
       setSearching((v) => !v);
+    } else if (e.key === '\\' && !focused()) {
+      e.preventDefault();
+      toggleSide();
     }
   };
   document.addEventListener('keydown', onKey);
@@ -73,12 +81,12 @@ function Frame(props: ParentProps) {
 
   return (
     <>
-      {/* In focus the sidebar folds away (.side-fold), still mounted so its live queries stay. */}
-      <div class={`side-fold ${focused() ? 'md:w-0 md:opacity-0' : 'md:w-[268px]'}`} inert={focused()}>
+      {/* In focus, or folded by the student, the sidebar folds away (.side-fold), still mounted so its live queries stay. */}
+      <div class={`side-fold ${folded() ? 'md:w-0 md:opacity-0' : 'md:w-[268px]'}`} inert={folded() && matchMedia('(min-width: 768px)').matches}>
         <Sidebar open={menuOpen()} onClose={() => setMenuOpen(false)} onSearch={() => setSearching(true)} />
       </div>
       <section class="oyl-pane relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TopBar menuOpen={menuOpen()} onMenu={() => setMenuOpen(!menuOpen())} />
+        <TopBar menuOpen={menuOpen()} onMenu={() => setMenuOpen(!menuOpen())} sideOpen={sideOpen()} onSide={toggleSide} />
         <main ref={main} class="scroll-quiet relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {props.children}
         </main>
